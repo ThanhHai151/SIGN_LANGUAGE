@@ -198,6 +198,10 @@ def build(*, dictionary_path=None, output_path=None):
         variants = [{"region": r, "label": REGION_NAMES[r], "url": videos[r]} for r in REGION_ORDER if r in videos]
         for i, url in enumerate(others):
             variants.append({"region": "", "label": "Toàn quốc" + (f" – cách {i + 1}" if len(others) > 1 else ""), "url": url})
+        regional_practice = [
+            {"region": region, "label": REGION_NAMES[region], "url": f"{QIPEDC_BASE}/videos/{vid}.mp4"}
+            for vid in g["ids"] if (region := split_region(vid)[1]) in SKIPPED_REGIONS
+        ]
         # video mặc định: miền Nam → dùng chung cả nước → (không có)
         primary_id = None
         if "N" in videos:
@@ -228,6 +232,7 @@ def build(*, dictionary_path=None, output_path=None):
             "thumb_url": f"{QIPEDC_BASE}/thumbs/{primary_id}.png" if primary_id else None,
             "image_url": g["image"],
             "variants": variants,
+            **({"regional_practice_variants": regional_practice} if regional_practice else {}),
             "region": region,          # "N" miền Nam, "" dùng chung cả nước, None: chỉ có miền Bắc/Trung
             "no_south": primary_id is None,
             "sstcn_index": None,

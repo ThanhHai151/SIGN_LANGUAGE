@@ -223,6 +223,7 @@ def compact_entry(e: dict) -> dict:
         "thumb_url": e.get("thumb_url"),
         "image_url": e.get("image_url"),
         "variants": e.get("variants", []),
+        **({"regional_practice_variants": e["regional_practice_variants"]} if e.get("regional_practice_variants") else {}),
         "sstcn_index": e.get("sstcn_index"),
         "pose_key": robot_pose_key(e),
         "motion_id": motion_id_of(e),

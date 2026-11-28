@@ -67,7 +67,6 @@ recognizer = VSLRecognizer()
 
 # Feature flag & cấu hình nhận diện cử chỉ ngắn (< 30 frame)
 FEATURE_ALLOW_SHORT_SEQUENCES = os.environ.get("VSL_ALLOW_SHORT_SEQUENCES", "1").lower() in ("1", "true", "yes")
-SSTCN_UNCORROBORATED_CONFIDENCE = 0.999
 MIN_GESTURE_FRAMES = 12
 
 # Pydantic Request Models
@@ -303,7 +302,8 @@ def _qipedc_practice_entry(entry_id, video_id):
     if entry is None:
         raise HTTPException(status_code=404, detail="Mục từ này chưa có video mẫu QIPEDC.")
     default = mediaid_of(entry)
-    available = {default, *(mediaid_of({"video_url": variant.get("url")}) for variant in entry.get("variants", []))}
+    all_variants = (*entry.get("variants", ()), *entry.get("regional_practice_variants", ()))
+    available = {default, *(mediaid_of({"video_url": variant.get("url")}) for variant in all_variants)}
     selected = video_id or default
     if not selected or selected not in available:
         raise HTTPException(status_code=404, detail="Mục từ này chưa có video mẫu QIPEDC phù hợp.")
@@ -1178,7 +1178,7 @@ def recognize_sequence(req: SequenceRequest, request: Request):
         if mode == "words":
             from backend.vision.qipedc_practice import analyze_live_words
 
-            window = sequence[-120:] if live_words else sequence
+            window = sequence[-140:] if live_words else sequence
             window_timestamps = timestamps[-len(window):] if timestamps is not None and len(timestamps) == raw_len else None
             t0 = time.perf_counter()
             details = analyze_live_words(window, req.aspect_ratio, timestamps=window_timestamps, trace=motion_trace)
@@ -1251,6 +1251,7 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                         match_kwargs["candidate_scores"] = qipedc_candidate_scores
                     if req.gesture_complete:
                         match_kwargs["completed"] = True
+                        match_kwargs["timestamps"] = window_timestamps
                         if req.calibration_profile:
                             personal_ids = allowed_live_ids
                             if req.vocab_scope == "common":
@@ -1389,7 +1390,21 @@ def recognize_sequence(req: SequenceRequest, request: Request):
             # In continuous live_words mode, only allow <30-frame SSTCN fallback when explicitly requested
             # (e.g. end-of-gesture flush) so mid-gesture partial windows don't trigger premature SSTCN guesses.
             live_sstcn_min_len = MIN_GESTURE_FRAMES if req.allow_short_sequences is True else 30
-            if ambiguous or missing_tracking or not active or len(sequence) < live_sstcn_min_len:
+            ambiguous_tiebroken = False
+            if ambiguous and not missing_tracking and active and len(sequence) >= live_sstcn_min_len:
+                ambig_ids = {item.get("entry_id") for item in (details.get("suggestions") or []) if item.get("entry_id")}
+                if any(lex["by_id"].get(eid, {}).get("sstcn_index") is not None for eid in ambig_ids):
+                    seq_tie = sequence[-30:] if len(sequence) >= 30 else sequence
+                    ts_tie = (timestamps[-30:] if len(sequence) >= 30 else timestamps) if (timestamps is not None and len(timestamps) == len(sequence)) else None
+                    tie_res = recognizer.predict_sequence(
+                        sequence_data=seq_tie, threshold=max(0.62, float(req.threshold or 0.70) - 0.08),
+                        mode=mode, debug_meta=req.debug_meta, topic_id=req.topic_id,
+                        timestamps=ts_tie, confirm=False, allow_short_sequences=allow_short,
+                        allowed_word_ids=approved_scope, include_pending_gt_sstcn=False,
+                    )
+                    if tie_res.get("entry_id") in ambig_ids and tie_res.get("sign") not in (None, "", "NEUTRAL"):
+                        ambiguous_tiebroken = True
+            if (ambiguous and not ambiguous_tiebroken) or missing_tracking or not active or len(sequence) < live_sstcn_min_len:
                 label = "Động tác gần nhiều ký hiệu. Hãy thử lại." if ambiguous else (
                     "Chưa đủ dữ liệu bàn tay để xác nhận" if missing_tracking else "Đang chờ động tác từ vựng…"
                 )
@@ -1442,7 +1457,7 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                             })
                 if include_candidates and active and not missing_tracking:
                     word_candidates["word_candidates"] = _manual_word_candidates(
-                        ((item, "qipedc_template") for item in qipedc_candidate_scores),
+                        ((item, "qipedc_template") for item in (*details.get("suggestions", ()), *qipedc_candidate_scores)),
                         lex=lex, allowed_ids=allowed_live_ids,
                     )
                 return {"success": True, "data": {
@@ -1542,39 +1557,34 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                     result["word_scope_valid"] = True
                     result["scope_rejected"] = False
                     if live_words and not qipedc_live.corroborate_sstcn_entry(window, req.aspect_ratio, checked_entry_id):
-                        # Overlapping camera windows are not independent corroboration.
-                        # Keep a strong prediction available for explicit selection.
-                        if result.get("confidence", 0.0) >= SSTCN_UNCORROBORATED_CONFIDENCE:
-                            result["requires_live_consensus"] = True
-                            result["requires_user_confirmation"] = True
-                        else:
-                            blocked_prediction = {
-                                "sign": result.get("sign"), "confidence": result.get("confidence"), "top_k": filtered_top_k,
-                            }
-                            result = {
-                                **result,
-                                "sign": "NEUTRAL",
-                                "label": "Đang chờ động tác từ vựng…",
-                                "confidence": 0.0,
-                                "confirmed": False,
-                                "new_token": None,
-                                "replaced_token": None,
-                                "tts_speak": None,
-                                "top_k": [],
-                                "entry_id": None,
-                                "video_url": "",
-                                "fallback_blocked": True,
-                                "blocked_reason": "sstcn_uncorroborated_by_qipedc",
-                            }
+                        blocked_prediction = {
+                            "sign": result.get("sign"), "confidence": result.get("confidence"), "top_k": filtered_top_k,
+                        }
+                        result = {
+                            **result,
+                            "sign": "NEUTRAL",
+                            "label": "Đang chờ động tác từ vựng…",
+                            "confidence": 0.0,
+                            "confirmed": False,
+                            "new_token": None,
+                            "replaced_token": None,
+                            "tts_speak": None,
+                            "top_k": [],
+                            "entry_id": None,
+                            "video_url": "",
+                            "fallback_blocked": True,
+                            "blocked_reason": "sstcn_uncorroborated_by_qipedc",
+                        }
         if include_candidates and result.get("success", True) and not result.get("scope_rejected"):
             candidates_scope = allowed_live_ids if live_words else approved_scope
-            model_candidates = (blocked_prediction or {}).get("top_k") or result.get("top_k") or ()
+            if not live_words:
+                scored_candidates = ((item, "sstcn") for item in result.get("top_k") or ())
+            elif result.get("entry_id") and result.get("sign") != "NEUTRAL":
+                scored_candidates = [(result, "sstcn")]
+            else:
+                scored_candidates = ((item, "qipedc_template") for item in qipedc_candidate_scores)
             word_candidates["word_candidates"] = _manual_word_candidates(
-                [
-                    *((item, "qipedc_template") for item in qipedc_candidate_scores),
-                    *((item, "sstcn") for item in model_candidates),
-                ],
-                lex=lex, allowed_ids=candidates_scope,
+                scored_candidates, lex=lex, allowed_ids=candidates_scope,
             )
         if diag_enabled:
             timings_ms["total_ms"] = round((time.perf_counter() - t_req_start) * 1000, 1)

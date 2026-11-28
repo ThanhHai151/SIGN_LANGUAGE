@@ -496,12 +496,6 @@ body {
 
 .camera-word-suggestions { overflow: hidden; }
 
-.camera-suggestion-floor {
-  color: #a9bad0;
-  white-space: nowrap;
-  font-size: 11px;
-}
-
 .camera-word-list {
   display: grid;
   gap: 5px;
@@ -532,12 +526,6 @@ body {
 }
 
 .camera-word-list button:hover { border-color: #4e9cac; background: #1a3043; }
-
-.camera-word-score {
-  color: #8de3ed;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
 
 .camera-result-word, .sign-current-word {
   color: #f4f9ff;

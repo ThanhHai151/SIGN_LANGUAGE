@@ -96,7 +96,7 @@ def test_manual_candidates_include_unconfirmed_words_without_committing(monkeypa
     assert data["top_k"] == []
     assert "diagnostic" not in data
     assert [(item["entry_id"], item["confidence"]) for item in data["word_candidates"]] == [
-        ("q-chao", 0.93), ("q-muon", 0.65), ("q-chi", 0.6),
+        ("q-muon", 0.65), ("q-chi", 0.6),
     ]
 
 
@@ -116,8 +116,8 @@ def test_sstcn_single_hand_does_not_auto_commit_without_template_agreement(monke
     }
     with TestClient(app) as client:
         data = client.post("/api/recognize_sequence", json=payload).json()["data"]
-    assert data["requires_user_confirmation"] is True
-    assert data["word_candidates"][0]["entry_id"] == "q-chao"
+    assert data["sign"] == "NEUTRAL"
+    assert data["word_candidates"] == []
 
 
 def test_single_hand_contour_alone_is_only_a_suggestion(monkeypatch):
@@ -210,12 +210,8 @@ def test_uncorroborated_sstcn_uses_same_gate_with_or_without_topic(monkeypatch, 
             "sequence": _sample_sequence().tolist(), "mode": "words", "live_words": True,
             "topic_id": topic, "include_diagnostic": True,
         }).json()["data"]
-    if confidence >= 0.999:
-        assert data["sign"] == "Chào"
-        assert data["requires_live_consensus"] is True
-    else:
-        assert data["sign"] == "NEUTRAL"
-        assert data["diagnostic"]["sstcn"]["blocked_prediction"]["sign"] == "Chào"
+    assert data["sign"] == "NEUTRAL"
+    assert data["diagnostic"]["sstcn"]["blocked_prediction"]["sign"] == "Chào"
 
 
 def _make_fake_lexicon():

@@ -276,7 +276,7 @@ export default function VSLDictionaryExplorer({ onSelectSignFor3D, onPractice, l
                     </p>
                   )}
                   <div style={{ flex: 1 }} />
-                  {onPractice && videoOf(item) && (
+                  {onPractice && (videoOf(item) || item.regional_practice_variants?.length > 0) && (
                     <button type="button" className="btn btn-secondary" onClick={() => onPractice(item)}>
                       <Camera size={14} /> Luyện bằng camera
                     </button>
@@ -286,7 +286,11 @@ export default function VSLDictionaryExplorer({ onSelectSignFor3D, onPractice, l
                       <button onClick={() => openModal(item)} style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, padding: 0 }}>
                         <Film size={12} /> Xem video &amp; cách làm
                       </button>
-                    ) : <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Chỉ có robot 3D</span>}
+                    ) : <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      {item.regional_practice_variants?.length
+                        ? [...new Set(item.regional_practice_variants.map((variant) => variant.label))].join(' · ')
+                        : 'Chỉ có robot 3D'}
+                    </span>}
                     {onSelectSignFor3D && (
                       <button onClick={() => onSelectSignFor3D(item)} style={{ background: 'none', border: 'none', color: 'var(--accent-success)', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}>
                         Diễn trong câu →

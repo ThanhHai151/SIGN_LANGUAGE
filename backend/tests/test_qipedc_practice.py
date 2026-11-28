@@ -108,6 +108,23 @@ def test_bilateral_practice_handles_frame_aspect_tracking_gaps_and_opposite_hand
         assert client.post(path, json=data).json()["reason"] == "tracking_gaps"
 
 
+def test_practice_distance_uses_observed_frames_as_evidence():
+    frames = qipedc_practice.FRAMES
+    wrists = np.zeros((frames, 2, 2), dtype=np.float32)
+    shape = np.zeros((frames, 2, 21, 3), dtype=np.float32)
+    observed = np.zeros((frames, 2), dtype=bool)
+    observed[:, 0] = True
+    reference = (wrists, shape, observed)
+    shifted = wrists.copy()
+    shifted[:, 0, 0] += 0.2
+    complete_distance = qipedc_practice._distance((shifted, shape, observed), reference)
+
+    observed[10:16] = False
+    assert qipedc_practice._distance(reference, reference) == 0.0
+    assert qipedc_practice._distance((shifted, shape, observed), reference) == pytest.approx(complete_distance)
+    assert qipedc_practice._distance((wrists, shape, np.roll(observed, 15, axis=0)), reference) > 0
+
+
 def test_live_words_can_identify_time_question_without_a_selected_word(tmp_path, monkeypatch):
     monkeypatch.setattr(video_cache, "CACHE_DIR", tmp_path)
     reference = reference_path("W02196")
@@ -296,6 +313,57 @@ def test_live_words_wait_when_a_hand_disappears_during_two_hand_motion(tmp_path,
         released = client.post(path, json={**payload, "sequence": motion.tolist()}).json()["data"]
         assert released["sign"] == "Mẹ"
         assert len(calls) == 1
+
+
+def test_live_words_wait_when_pose_shows_a_second_wrist_without_hand_landmarks(monkeypatch):
+    motion = np.zeros((16, 75, 3), dtype=np.float32)
+    motion[:, 11:13, :2] = [[0.65, 0.52], [0.35, 0.52]]
+    motion[:, 15, 0] = np.linspace(0.71, 0.61, len(motion))
+    motion[:, 16, 0] = np.linspace(0.29, 0.39, len(motion))
+    motion[:, 15:17, 1] = np.linspace(0.52, 0.40, len(motion))[:, None]
+    motion[:, 33:54, :2] = motion[:, 15:16, :2]
+    motion[:, 34:54, 1] -= np.linspace(0.01, 0.13, 20)
+
+    calls = []
+
+    def fallback(**kwargs):
+        calls.append(kwargs)
+        return {"sign": "NEUTRAL", "confidence": 0.0}
+
+    monkeypatch.setattr(recognizer, "predict_sequence", fallback)
+    payload = {"mode": "words", "live_words": True, "include_diagnostic": True, "gesture_complete": True}
+    with TestClient(app) as client:
+        endpoint = "/api/recognize_sequence"
+        result = client.post(endpoint, json={**payload, "sequence": motion.tolist()}).json()["data"]
+        assert result["sign"] == "NEUTRAL"
+        assert result["diagnostic"]["qipedc"]["verdict"] == "untracked_raised_hand"
+        assert not calls
+
+        motion[:, 16, 1] = 0.83
+        result = client.post(endpoint, json={**payload, "sequence": motion.tolist()}).json()["data"]
+        assert (result["diagnostic"].get("qipedc") or {}).get("verdict") != "untracked_raised_hand"
+
+
+def test_two_hand_shape_matching_preserves_spacing_after_recentering():
+    frames = qipedc_live.FRAMES
+    observed = np.ones((1, frames, 2), dtype=bool)
+    penalties = np.zeros(1, dtype=np.float32)
+    close = np.zeros((1, frames, 2, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    close[0, :, :, 2] = np.array([0.35, 0.65]) * qipedc_live.FINGERTIP_WEIGHT
+    wide = close.copy()
+    wide[0, :, :, 2] = np.array([-0.05, 1.05]) * qipedc_live.FINGERTIP_WEIGHT
+    shifted = close.copy()
+    shifted[0, :, :, 2] += 0.20 * qipedc_live.FINGERTIP_WEIGHT
+
+    def relative(features):
+        return qipedc_live._relative_hand_features(features, observed), observed, penalties
+
+    recorded = relative(close)
+    old = qipedc_live._variant_distances(recorded, relative(wide), phase_mode="finger_end")[0, 0]
+    with_spacing = qipedc_live._variant_distances(recorded, relative(wide), phase_mode="bilateral_spacing")[0, 0]
+    translated = qipedc_live._variant_distances(recorded, relative(shifted), phase_mode="bilateral_spacing")[0, 0]
+    assert old < qipedc_live.MAX_HAND_SHAPE_DISTANCE < with_spacing
+    assert translated < 0.03
 
 
 def test_live_bilateral_words_trim_waist_frames_and_tolerate_reference_occlusion(tmp_path, monkeypatch):
@@ -692,3 +760,306 @@ def test_head_salute_distinguishes_chao_outward_from_tuan_lenh_inward_and_blocks
             }).json()["data"]
             assert chest_resp["sign"] != "Em gái"
             assert chest_resp["sign"] == "NEUTRAL"
+
+
+def test_idle_thigh_rest_and_static_raised_tremor_emit_zero_false_positives():
+    rng = np.random.default_rng(7)
+    # 1. User standing with hands swaying casually near hips/thighs (body_y > 1.15)
+    thigh_idle = np.zeros((30, 75, 3), dtype=np.float32)
+    thigh_idle[:, 9] = [0.48, 0.25, 0.0]
+    thigh_idle[:, 10] = [0.52, 0.25, 0.0]
+    thigh_idle[:, 11] = [0.64, 0.38, 0.0]
+    thigh_idle[:, 12] = [0.36, 0.38, 0.0]
+    for t in range(30):
+        sway = 0.06 * np.sin(t / 4.0)
+        thigh_idle[t, 33:54] = [0.66 + sway, 0.78, 0.0]
+        thigh_idle[t, 54:75] = [0.34 - sway, 0.78, 0.0]
+    gate = qipedc_practice.analyze_live_words(thigh_idle, 1.0)
+    assert gate["motion_detected"] is False
+    assert qipedc_live.match_live_words(thigh_idle, 1.0, []) is None
+
+    # 2. User raises one hand on frame 0..1 and holds it stationary with micro-tremor for 28 frames
+    static_hold = np.zeros((30, 75, 3), dtype=np.float32)
+    static_hold[:, 9] = [0.48, 0.28, 0.0]
+    static_hold[:, 10] = [0.52, 0.28, 0.0]
+    static_hold[:, 11] = [0.64, 0.44, 0.0]
+    static_hold[:, 12] = [0.36, 0.44, 0.0]
+    for t in range(30):
+        wy = 0.68 if t == 0 else 0.42
+        jitter = rng.normal(0.0, 0.001, size=(21, 3)).astype(np.float32)
+        static_hold[t, 54:75] = np.array([0.38, wy, 0.0], dtype=np.float32) + jitter
+    hold_gate = qipedc_practice.analyze_live_words(static_hold, 1.0)
+    assert hold_gate["motion_detected"] is False
+
+
+def test_waist_level_articulation_survives_both_live_filters():
+    clip = np.zeros((30, 75, 3), dtype=np.float32)
+    clip[:, 11] = [0.65, 0.35, 0]
+    clip[:, 12] = [0.35, 0.35, 0]
+    time = np.arange(len(clip))[:, None]
+    hand = clip[:, 54:]
+    hand[..., 0] = 0.5 + 0.07 * np.sin(time / 4) + np.linspace(0, 0.04, 21)
+    hand[..., 1] = 0.65 + 0.025 * np.sin(time / 5) * (np.arange(21) > 0) + np.linspace(0, 0.03, 21)
+
+    assert qipedc_practice.analyze_live_words(clip, 1.0)["motion_detected"]
+    assert qipedc_live._variants(clip, 1.0) is not None
+
+    wrist = hand[:, :1].copy()
+    hand[:] = wrist + (hand[0] - wrist[0])
+    assert not qipedc_practice.analyze_live_words(clip, 1.0)["motion_detected"]
+    assert qipedc_live._variants(clip, 1.0) is None
+
+
+def test_completed_two_hand_match_can_omit_low_template_boundaries(monkeypatch):
+    n = qipedc_live.FRAMES
+    steps = np.linspace(0, 2 * np.pi, n)
+    features = np.zeros((1, n, 2, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    features[0, :, :, 0] = np.sin(steps[:, None]) * [0.04, -0.04]
+    features[..., 1] = 0.18
+    features[..., 2] = features[..., 0]
+    features[..., 3] = 0.12
+    features[0, :, :, 12:] = 0.03 * np.sin(steps[:, None, None]) + np.linspace(-0.09, 0.06, 16)
+    seen = np.ones((1, n, 2), dtype=bool)
+    recording = np.repeat(features, 2, axis=0), np.repeat(seen, 2, axis=0), np.array([0, 0.012], np.float32)
+
+    core = features[:, np.rint(np.linspace(0, n - 1, n - 8)).astype(int)]
+    start = np.repeat(core[:, :1], 4, axis=1)
+    end = np.repeat(core[:, -1:], 4, axis=1)
+    start[..., 1:4:2] += 0.5
+    end[..., 1:4:2] += 0.5
+    penalties = np.zeros(1, dtype=np.float32)
+    refs = {
+        "main": (np.concatenate((start, core, end), axis=1), seen, penalties),
+        "rival": (features + 0.095, seen, penalties),
+    }
+    bucket = {"ids": list(refs)}
+    index = {"buckets": {2: bucket}, "legacy": False, "id_set": frozenset(refs)}
+    monkeypatch.setattr(qipedc_live, "_active_index", lambda: index)
+    monkeypatch.setattr(qipedc_live, "_variants", lambda *args, **kwargs: recording)
+    monkeypatch.setattr(qipedc_live, "_indexed_references", lambda *args, **kwargs: iter(refs.items()))
+    monkeypatch.setattr(qipedc_live, "_bilateral_shape_match", lambda *args, **kwargs: None)
+
+    frames = np.zeros((n, 75, 3), dtype=np.float32)
+    frames[:, [11, 12, 33, 54], 0] = [0.3, 0.7, 0.45, 0.55]
+    trace = {}
+    match = qipedc_live.match_live_words(frames, 1.0, [], completed=True, trace=trace)
+    assert match["entry_id"] == "main"
+    assert match["match_method"] == "boundary_trajectory"
+    assert trace["verdict"] == "boundary_trajectory_matched"
+
+    prefix = frames[:10].copy()
+    prefix[:, 54:] = 0
+    delayed_second_hand = np.concatenate((prefix, frames))
+    trace = {}
+    recovered = qipedc_live.match_live_words(delayed_second_hand, 1.0, [], completed=True, trace=trace)
+    assert recovered["entry_id"] == "main"
+    assert trace["boundary_core_window"] == [10, n + 10]
+
+    slow_camera = np.concatenate((prefix[:8], frames[:14]))
+    timestamps = np.arange(len(slow_camera)) * 75
+    assert qipedc_live.match_live_words(slow_camera, 1.0, [], completed=True) is None
+    recovered = qipedc_live.match_live_words(
+        slow_camera, 1.0, [], completed=True, timestamps=timestamps,
+    )
+    assert recovered["entry_id"] == "main"
+
+    with monkeypatch.context() as patch:
+        weak_match = qipedc_live._match_result(0.33, "rival")
+        patch.setattr(qipedc_live, "_evaluate_tier", lambda *args, **kwargs: (weak_match, {"top_candidates": []}))
+        provisional = qipedc_live.match_live_words(delayed_second_hand, 1.0, [])
+        assert provisional["requires_user_confirmation"]
+
+    unfinished = qipedc_live.match_live_words(frames, 1.0, [])
+    assert unfinished is None or unfinished.get("match_method") != "boundary_trajectory"
+    refs["rival"] = refs["main"]
+    ambiguous = qipedc_live.match_live_words(frames, 1.0, [], completed=True)
+    assert ambiguous is None or ambiguous.get("status") != "word_matched"
+
+
+def test_one_hand_phases_distinguish_a_stroke_from_the_same_stationary_handshape():
+    frames = qipedc_live.FRAMES
+    sample = np.zeros((1, frames, 1, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    stroke = np.r_[np.zeros(6), np.linspace(0, -0.60, 10), np.full(8, -0.60)]
+    sample[0, :, 0, 0] = stroke * qipedc_live.WRIST_WEIGHT
+    sample[0, :, 0, 2] = stroke * qipedc_live.FINGERTIP_WEIGHT
+    sample[0, :, 0, 12:] = np.linspace(-0.02, 0.09, 16)
+    seen = np.ones((1, frames, 1), dtype=bool)
+    penalties = np.zeros(1, dtype=np.float32)
+    template = sample.copy()
+    template[:, [0, 1, -2, -1], :, 1:4:2] = 0.60
+    stationary = sample.copy()
+    stationary[..., 0] = sample[:, -1:, :, 0]
+    stationary[..., 2] = sample[:, -1:, :, 2]
+
+    query = (sample, seen, penalties)
+    references = {"stroke": (template, seen, penalties), "hold": (stationary, seen, penalties)}
+    strict = qipedc_live._score_templates(query, references)
+    phases = qipedc_live._score_templates(query, references, phase_mode="signing_path")
+    assert strict["hold"][0] < strict["stroke"][0]
+    assert phases["stroke"][0] + qipedc_live.UNILATERAL_PHASE_MIN_SEPARATION < phases["hold"][0]
+
+
+def test_sheet_words_webcam_pitch_and_mid_gesture_contour_gate_and_sstcn_tiebreak():
+    from backend.training.build_qipedc_live_index import _existing_npy
+
+    sheet_pairs = [
+        ("q-chinh-sua", "W00615"),
+        ("q-bao-dam", "W00152"),
+        ("q-khong-co", "D0112"),
+        ("q-nhap-nhay", "W02488"),
+        ("q-hon", "W01700"),
+        ("q-the-nao", "W03239N"),
+        ("q-di", "W01190"),
+        ("q-qua-nho", "W02749"),
+        ("q-muon", "W02221N"),
+        ("q-nghi", "W02368"),
+        ("q-lam-duoc", "D0438"),
+        ("q-con-nguoi", "W00777N"),
+    ]
+    for expected_id, vid in sheet_pairs:
+        clip = np.load(_existing_npy(vid), allow_pickle=False).copy()
+        # Simulate 4:3 laptop webcam aspect ratio + mild vertical camera pitch stretch
+        clip[..., 1] *= 4 / 3
+        res = qipedc_live.match_live_words(clip, 4 / 3, [], vocab_scope="all", completed=True)
+        assert res is not None and res.get("entry_id") == expected_id, f"Failed {expected_id} ({vid}): {res}"
+        if res.get("hand_count") == 2 and res.get("match_method") == "trajectory":
+            assert res["similarity"] >= 0.62
+
+    # Mid-gesture (completed=False) unilateral hand_shape match must always require completion/confirmation
+    dummy_rec = qipedc_live._variants(np.load(_existing_npy("W02221N"), allow_pickle=False), 1.0)
+    gated = qipedc_live._with_unilateral_core(
+        {"motion_detected": True, "status": "word_matched", "entry_id": "q-ma-cao", "match_method": "hand_shape", "similarity": 0.86},
+        np.load(_existing_npy("W02221N"), allow_pickle=False), 1.0, dummy_rec, None, None, False, None, None,
+    )
+    assert gated["requires_user_confirmation"] is True
+
+    # Ambiguous QIPEDC result containing an SSTCN-backed candidate ('q-di') can be tie-broken by SSTCN
+    di_clip = np.load(_existing_npy("W01190"), allow_pickle=False)
+    with TestClient(app) as client, pytest.MonkeyPatch.context() as mp:
+        mp.setattr(qipedc_live, "match_live_words", lambda *a, **kw: {
+            "motion_detected": True,
+            "status": "ambiguous_word",
+            "suggestions": [
+                {"entry_id": "q-di", "distance": 0.25, "similarity": 0.75},
+                {"entry_id": "q-chay", "distance": 0.26, "similarity": 0.74},
+            ],
+        })
+        mp.setattr(recognizer, "predict_sequence", lambda **kw: {
+            "success": True, "sign": "Đi", "label": "Đi", "index": 67,
+            "entry_id": "q-di", "confidence": 0.91, "top_k": [{"index": 67, "term": "Đi", "confidence": 0.91}],
+        })
+        mp.setattr(qipedc_live, "corroborate_sstcn_entry", lambda *a: True)
+        mid_resp = client.post("/api/recognize_sequence", json={
+            "sequence": di_clip.tolist(),
+            "mode": "words",
+            "live_words": True,
+        }).json()["data"]
+        assert mid_resp["sign"] == "NEUTRAL"
+        assert len(mid_resp["suggestions"]) == 2
+
+        tie_resp = client.post("/api/recognize_sequence", json={
+            "sequence": di_clip.tolist(),
+            "mode": "words",
+            "live_words": True,
+            "allow_short_sequences": True,
+        }).json()["data"]
+        assert tie_resp["entry_id"] == "q-di"
+
+
+def test_studio_transit_trim_catches_4x3_crop_exit_drop_without_clipping_steady_hold():
+    # Head/upper-chest sign in 4:3 crop where hand exits downward below median before reaching hip y=0.38
+    wy_crop_drop = np.array(
+        [0.32, 0.21, 0.11, 0.10, 0.11, 0.11, 0.12, 0.12, 0.13, 0.17, 0.26, 0.36],
+        dtype=np.float32,
+    )
+    st, en = qipedc_live._find_studio_transit_trim(wy_crop_drop)
+    assert st >= 1 and en >= 2
+
+    # Steady chest-level signing without rapid downward exit must not be trimmed
+    wy_steady = np.array(
+        [0.12, 0.13, 0.15, 0.14, 0.16, 0.18, 0.19, 0.20, 0.21, 0.22, 0.22, 0.23],
+        dtype=np.float32,
+    )
+    assert qipedc_live._find_studio_transit_trim(wy_steady) == (0, 0)
+
+
+def test_unilateral_phase_match_gates_borderline_rare_tier_winners(monkeypatch):
+    frames = qipedc_live.FRAMES
+    zero_rec = (
+        np.zeros((3, frames, 1, qipedc_live.FEATURE_DIM), dtype=np.float32),
+        np.ones((3, frames, 1), dtype=bool),
+        np.zeros(3, dtype=np.float32),
+    )
+    refs = {"rare-entry": zero_rec, "rival-entry": zero_rec}
+    monkeypatch.setattr(qipedc_live, "_indexed_references", lambda *a, **kw: [])
+    monkeypatch.setattr(qipedc_live, "_trim_reference_boundaries", lambda *a, **kw: None)
+    monkeypatch.setattr(qipedc_live, "_default_priority_ids", lambda: frozenset({"common-entry"}))
+    monkeypatch.setattr(qipedc_live, "_variant_distances", lambda *a, **kw: np.array([[0.28]], dtype=np.float32))
+
+    # Borderline rare winner (dist=0.26 > 0.24, margin=0.025 < 0.075) must be rejected
+    monkeypatch.setattr(
+        qipedc_live,
+        "_score_templates",
+        lambda *a, **kw: {
+            "rare-entry": np.array([0.26, 0.26, 0.26], dtype=np.float32),
+            "rival-entry": np.array([0.285, 0.285, 0.285], dtype=np.float32),
+        },
+    )
+    assert qipedc_live._unilateral_phase_match(
+        zero_rec, None, None, [(0.22, "rare-entry"), (0.25, "rival-entry")], refs, {}
+    ) is None
+
+    # Decisively separated rare winner (dist=0.28 <= 0.30, margin=0.10 >= 0.075) is still accepted
+    monkeypatch.setattr(
+        qipedc_live,
+        "_score_templates",
+        lambda *a, **kw: {
+            "rare-entry": np.array([0.28, 0.28, 0.28], dtype=np.float32),
+            "rival-entry": np.array([0.38, 0.38, 0.38], dtype=np.float32),
+        },
+    )
+    matched = qipedc_live._unilateral_phase_match(
+        zero_rec, None, None, [(0.20, "rare-entry"), (0.31, "rival-entry")], refs, {}
+    )
+    assert matched is not None and matched["entry_id"] == "rare-entry"
+
+
+def test_clean_hand_landmark_spikes_removes_single_frame_teleport_and_collapse():
+    from backend.training.ingest_videos import _clean_hand_landmark_spikes
+
+    arr = np.zeros((10, 75, 3), dtype=np.float32)
+    # Normal right hand sequence with consistent palm span 0.10
+    arr[:, 54:75, 0] = 0.50 + np.linspace(0.0, 0.08, 21)[None, :]
+    arr[:, 54:75, 1] = 0.40 + np.linspace(0.0, 0.10, 21)[None, :]
+    arr[:, 54 + 9, :2] = [0.50, 0.30]  # palm span = 0.10
+    # Inject single-frame collapsed palm at t=3
+    arr[3, 54 + 9, :2] = [0.50, 0.39]  # palm span = 0.01 < 0.30 * 0.10
+    # Inject single-frame wrist teleport spike at t=6
+    arr[6, 54:75, 0] += 0.35
+    cleaned = _clean_hand_landmark_spikes(arr)
+    assert not np.any(cleaned[3, 54:75] != 0)
+    assert not np.any(cleaned[6, 54:75] != 0)
+    assert np.any(cleaned[2, 54:75] != 0) and np.any(cleaned[5, 54:75] != 0)
+
+
+def test_practice_ignores_passive_hip_hand_in_one_hand_studio_reference(tmp_path, monkeypatch):
+    monkeypatch.setattr(qipedc_practice.video_cache, "CACHE_DIR", str(tmp_path))
+    qipedc_practice._reference_features.cache_clear()
+    ref_p = reference_path("D0134")
+    ref_p.parent.mkdir(parents=True, exist_ok=True)
+    # Studio reference: active right hand at chest (y=0.35), passive left hand hanging at hip (y=0.75 -> norm y=1.5 > 0.85)
+    studio = np.zeros((20, 75, 3), dtype=np.float32)
+    studio[:, 11] = [0.35, 0.30, 0.0]
+    studio[:, 12] = [0.65, 0.30, 0.0]  # sh_w = 0.30
+    studio[:, 54:75, 0] = np.linspace(0.45, 0.50, 21)
+    studio[:, 54:75, 1] = np.linspace(0.35, 0.42, 21)  # norm y = 0.17 (active chest)
+    studio[:, 33:54, 0] = np.linspace(0.34, 0.38, 21)
+    studio[:, 33:54, 1] = np.linspace(0.75, 0.82, 21)  # norm y = 1.50 (passive hip!)
+    np.save(ref_p, studio, allow_pickle=False)
+
+    # Webcam query: only right hand visible (left hip hand outside camera frame!)
+    webcam = studio.copy()
+    webcam[:, 33:54] = 0.0
+    res = qipedc_practice.compare_recording("D0134", webcam, aspect_ratio=1.0)
+    assert res["reason"] is None
+    assert res["matched"] is True and res["similarity"] >= 0.90

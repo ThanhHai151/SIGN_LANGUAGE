@@ -90,5 +90,119 @@
     "source": "https://qipedc.moet.gov.vn/videos/D0096.mp4",
     "file": "v3_D0096.npy",
     "sha256": "9edc5b83d7d7579ca3e67e29c0d1f1816c0ecacb3d1ab2bd871ef9c2a208b8cd"
+  },
+  {
+    "entry_id": "q-bao-dam",
+    "source": "https://qipedc.moet.gov.vn/videos/W00152.mp4",
+    "file": "v3_W00152_tasks_close.npy",
+    "sha256": "42a5d31b79a3f49e8ddf4de433970c4d986f318d9eceb0b1acd96f2bcaccf317",
+    "source_sha256": "8fccf6235f673615a334fbc961ced9de53852152571819306ae85c36c6fc8836",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 336,
+    "active_seconds": [
+      0.975,
+      3.65
+    ],
+    "live_variant": true,
+    "crop_xywh_pixels": [
+      430,
+      85,
+      420,
+      314
+    ]
+  },
+  {
+    "entry_id": "q-bao-dam",
+    "source": "https://qipedc.moet.gov.vn/videos/W00152.mp4",
+    "file": "v3_W00152_tasks_full.npy",
+    "sha256": "933c44fc538fbdbe819a94c751622eb7b72686fa2899d1318d1c7b8c507f2a7b",
+    "source_sha256": "8fccf6235f673615a334fbc961ced9de53852152571819306ae85c36c6fc8836",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 252,
+    "active_seconds": [
+      0.975,
+      3.65
+    ],
+    "live_variant": true
+  },
+  {
+    "entry_id": "q-hon",
+    "source": "https://qipedc.moet.gov.vn/videos/W01700.mp4",
+    "file": "v3_W01700_tasks_close.npy",
+    "sha256": "456650f9cff1848469ab95c7e6317a52ffa361cb4bb84a1ec436e029a795670a",
+    "source_sha256": "a14fe7e6b58ef4d5240d919055e05d70b7cb07aa19d46bd56f845c6c5530d138",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 336,
+    "active_seconds": [
+      0.975,
+      2.65
+    ],
+    "live_variant": true,
+    "crop_xywh_pixels": [
+      430,
+      85,
+      420,
+      314
+    ]
+  },
+  {
+    "entry_id": "q-hon",
+    "source": "https://qipedc.moet.gov.vn/videos/W01700.mp4",
+    "file": "v3_W01700_tasks_full.npy",
+    "sha256": "4eaa75382e2fa10f1f30175b09554fddafe52834b34f4d7d61cb8ac243beea14",
+    "source_sha256": "a14fe7e6b58ef4d5240d919055e05d70b7cb07aa19d46bd56f845c6c5530d138",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 252,
+    "active_seconds": [
+      0.975,
+      2.65
+    ],
+    "live_variant": true
+  },
+  {
+    "entry_id": "q-chinh-sua",
+    "source": "https://qipedc.moet.gov.vn/videos/W00615.mp4",
+    "file": "v3_W00615_tasks_close.npy",
+    "sha256": "cc38d0dc83bf29e756bbbb6ef4b6d746aeb910c6539776b230c5eabf49967486",
+    "source_sha256": "a5689fca32d4f2ba344e163411aaa73ddf75b0fe24eaf2f8595ba42a7b061e4f",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 336,
+    "active_seconds": [
+      0.225,
+      2.4
+    ],
+    "live_variant": true,
+    "crop_xywh_pixels": [
+      430,
+      85,
+      420,
+      314
+    ]
+  },
+  {
+    "entry_id": "q-chinh-sua",
+    "source": "https://qipedc.moet.gov.vn/videos/W00615.mp4",
+    "file": "v3_W00615_tasks_full.npy",
+    "sha256": "ae1e7d8a2f4fc0f5b3eb20643416be6e1f825a2ed7066f16bb4864ffbfd1df7b",
+    "source_sha256": "a5689fca32d4f2ba344e163411aaa73ddf75b0fe24eaf2f8595ba42a7b061e4f",
+    "extractor": "MediaPipe Tasks Vision 0.10.14 Hand Landmarker and Pose Lite",
+    "sampling_fps": 16,
+    "input_width": 448,
+    "input_height": 252,
+    "active_seconds": [
+      0.225,
+      2.4
+    ],
+    "live_variant": true
   }
 ]
