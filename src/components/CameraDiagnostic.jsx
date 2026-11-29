@@ -156,6 +156,7 @@ export default function CameraDiagnostic({
   topic,
   expectedSign,
   trackerEngine,
+  getTrackerBackend,
   detailedTracking,
   getResolution,
 }) {
@@ -217,6 +218,7 @@ export default function CameraDiagnostic({
               topic,
               expected: expected.trim(),
               trackerEngine,
+              trackerBackend: getTrackerBackend?.() ?? null,
               detailedTracking,
               resolution: getResolution ? getResolution() : null,
             })}>

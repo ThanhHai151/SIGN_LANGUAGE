@@ -277,10 +277,16 @@ async def get_media(kind: str, filename: str, request: Request):
 
 @app.on_event("startup")
 def warm_common_videos():
-    """Tải dần ở nền video của các từ THÔNG DỤNG (≈800 video, ~0,7 GB) vào bộ đệm, để Từ điển phát tức thì.
-    Máy chủ QIPEDC phản hồi thất thường (0,2–5 giây/video) nên không chờ tới lúc người dùng bấm mới tải.
-    Tắt bằng biến môi trường VSL_PREFETCH=0."""
-    if os.environ.get("VSL_PREFETCH", "0") == "0" or "pytest" in sys.modules or "unittest" in sys.modules:
+    """Pre-load chỉ mục QIPEDC live (tránh trễ ~1.2s ở request đầu tiên) và tải nền video thông dụng."""
+    if "pytest" in sys.modules or "unittest" in sys.modules:
+        return
+    try:
+        idx = qipedc_live._active_index()
+        if idx is not None:
+            print(f"[qipedc] Đã nạp sẵn chỉ mục live ({len(idx['all_ids'])} từ, schema={qipedc_live.index_feature_schema()})")
+    except Exception as exc:  # noqa: BLE001
+        print("[qipedc] Không nạp sẵn được chỉ mục live:", exc)
+    if os.environ.get("VSL_PREFETCH", "0") == "0":
         return
     try:
         entries = sorted((e for e in load_lexicon()["entries"] if e.get("common")), key=lambda e: e.get("rank") or 1e9)
@@ -1295,6 +1301,19 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                         "lost_hand_during_interaction": bool(lost),
                     })
             active = details["motion_detected"]
+            if (
+                live_words and req.gesture_complete and details["status"] == "word_matched"
+                and details.get("match_method") == "hand_shape" and details["similarity"] < 0.72
+            ):
+                # The camera only offers a weak shape match as a suggestion. Let
+                # SSTCN try the completed sequence and require QIPEDC corroboration.
+                if include_candidates:
+                    qipedc_candidate_scores.append(details)
+                if qipedc_trace is not None:
+                    qipedc_trace["deferred_shape_match"] = {
+                        "entry_id": details["entry_id"], "similarity": details["similarity"],
+                    }
+                details = {"motion_detected": active, "status": "motion_detected"}
             if details["status"] == "word_matched":
                 matched_entry_id = details["entry_id"]
                 scope_check = validate_word_result_scope(
@@ -1468,7 +1487,7 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                     **word_candidates,
                     **diagnostic,
                 }}
-            if len(sequence) >= 30:
+            if len(sequence) >= 30 and not (live_words and req.gesture_complete):
                 timestamps = timestamps[-30:] if timestamps is not None and len(timestamps) == len(sequence) else None
                 sequence = sequence[-30:]
         else:
@@ -1556,7 +1575,9 @@ def recognize_sequence(req: SequenceRequest, request: Request):
                     checked_entry_id = scope_check.get("entry_id") or result.get("entry_id")
                     result["word_scope_valid"] = True
                     result["scope_rejected"] = False
-                    if live_words and not qipedc_live.corroborate_sstcn_entry(window, req.aspect_ratio, checked_entry_id):
+                    if live_words and not qipedc_live.corroborate_sstcn_entry(
+                        window, req.aspect_ratio, checked_entry_id, req.gesture_complete,
+                    ):
                         blocked_prediction = {
                             "sign": result.get("sign"), "confidence": result.get("confidence"), "top_k": filtered_top_k,
                         }

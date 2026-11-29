@@ -461,11 +461,23 @@ def extract_video_dual_to_75_joints(
         start_frame = max(0, int(active_window[0] * fps))
         end_frame = max(start_frame + 4, int(active_window[1] * fps))
 
+    crop_calibration = []
+    if crop_webcam_43 and end_frame is not None:
+        # Calibrate from the whole take so editing the active interval cannot
+        # move or resize the virtual camera around the signer.
+        stride = max(1, frame_stride)
+        last_sample = (int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) - 1) // stride
+        if last_sample >= 1:
+            for sample in sorted({0, (last_sample + 1) // 2, last_sample}):
+                if cap.set(cv2.CAP_PROP_POS_FRAMES, sample * stride):
+                    ok, frame = cap.read()
+                    if ok:
+                        crop_calibration.append(frame)
+
     raw_bgr = []
-    frame_idx = 0
-    if start_frame > 0:
+    frame_idx = start_frame
+    if start_frame > 0 or (crop_webcam_43 and end_frame is not None):
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
-        frame_idx = start_frame
     while cap.isOpened():
         if end_frame is not None and frame_idx > end_frame:
             break
@@ -516,7 +528,7 @@ def extract_video_dual_to_75_joints(
             if hasattr(pose_det, "reset"):
                 pose_det.reset()
         crop_box = (
-            _estimate_webcam_crop_box(raw_bgr, pose_det, ts_state=ts_state, crop_margin=crop_margin)
+            _estimate_webcam_crop_box(crop_calibration or raw_bgr, pose_det, ts_state=ts_state, crop_margin=crop_margin)
             if crop_webcam_43 else None
         )
         if crop_webcam_43 and crop_box is None:

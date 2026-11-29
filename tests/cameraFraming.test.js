@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCameraFraming, AdaptivePerfController } from '../src/utils/cameraFraming.js';
+import { evaluateCameraFraming, isSigningHandOccluded, AdaptivePerfController } from '../src/utils/cameraFraming.js';
 
 function validPose(shoulderLeftX = 0.64, shoulderRightX = 0.36, noseY = 0.22) {
   const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.95 }));
@@ -50,4 +50,14 @@ test('AdaptivePerfController scales down pose cadence and resolution on weak mac
   const fast = ctrl.nextFramePlan();
   assert.equal(fast.tier, 'high');
   assert.equal(fast.runPose, true);
+});
+
+test('a missed hand near the other wrist is distinct from a hand lowered away from the sign', () => {
+  const pose = validPose();
+  const rightHand = handAt(0.45, 0.56);
+  pose[15] = { x: 0.61, y: 0.65, visibility: 0.25 };
+  assert.equal(isSigningHandOccluded(pose, null, rightHand), true);
+  pose[15] = { x: 0.73, y: 0.90, visibility: 0.95 };
+  assert.equal(isSigningHandOccluded(pose, null, rightHand), false);
+  assert.equal(isSigningHandOccluded(null, null, rightHand), false);
 });

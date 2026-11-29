@@ -27,14 +27,16 @@ from backend.vision.word_scope import filter_entry_eligible_videos
 COARSE_BINS = 6
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "qipedc_reference" / "live_index.npz"
 SEED_DIR = Path(__file__).resolve().parents[1] / "data" / "qipedc_reference"
+TASKS_DUAL_VERSION = "v7"
 _WORKER_HOLISTIC = None
 _WORKER_HANDS = None
 _WORKER_POSE = None
 _WORKER_TS_STATE = None
+_WORKER_TASKS_ERROR = None
 
 
 def _init_extract_worker(dual=False):
-    global _WORKER_HOLISTIC, _WORKER_HANDS, _WORKER_POSE, _WORKER_TS_STATE
+    global _WORKER_HOLISTIC, _WORKER_HANDS, _WORKER_POSE, _WORKER_TS_STATE, _WORKER_TASKS_ERROR
     import cv2
     from backend.training.ingest_videos import _import_mediapipe_solutions, create_tasks_vision_detectors
 
@@ -49,23 +51,8 @@ def _init_extract_worker(dual=False):
     _WORKER_TS_STATE = [0]
     try:
         _WORKER_HANDS, _WORKER_POSE = create_tasks_vision_detectors()
-        return
-    except Exception:
-        pass
-    mp_solutions = _import_mediapipe_solutions()
-    _WORKER_HANDS = mp_solutions.hands.Hands(
-        static_image_mode=False,
-        max_num_hands=2,
-        model_complexity=1,
-        min_detection_confidence=0.35,
-        min_tracking_confidence=0.30,
-    )
-    _WORKER_POSE = mp_solutions.pose.Pose(
-        static_image_mode=False,
-        model_complexity=0,
-        min_detection_confidence=0.35,
-        min_tracking_confidence=0.30,
-    )
+    except Exception as exc:
+        _WORKER_TASKS_ERROR = f"Tasks Vision unavailable: {exc}"
 
 
 def _video_id_of(entry):
@@ -137,22 +124,28 @@ def _existing_npy(video_id):
 
 def _existing_dual_npys(video_id):
     base = Path(video_cache.CACHE_DIR) / "practice"
-    # Prefer v6 (deterministic Tasks Vision IMAGE mode + spike-cleaned + adaptive 4:3 crop) -> v5 -> v4
-    for ver in ("v6", "v5", "v4"):
-        paths = [p for suffix in ("full", "crop") if (p := base / f"{ver}_{video_id}_{suffix}.npy").is_file()]
-        if paths:
-            return paths
-    return []
+    latest = _existing_tasks_dual_npys(video_id)
+    if len(latest) == 2:
+        return latest
+    latest_views = {path.stem.rsplit("_", 1)[1] for path in latest}
+    for version in ("v6", "v5", "v4"):
+        prior = {view: base / f"{version}_{video_id}_{view}.npy" for view in ("full", "crop")}
+        prior = {view: path for view, path in prior.items() if path.is_file()}
+        if prior:
+            return latest + [path for view, path in prior.items() if view not in latest_views]
+    return latest
 
 
 def _existing_tasks_dual_npys(video_id):
     base = Path(video_cache.CACHE_DIR) / "practice"
-    return [p for suffix in ("full", "crop") if (p := base / f"v6_{video_id}_{suffix}.npy").is_file()]
+    return [p for suffix in ("full", "crop") if (p := base / f"{TASKS_DUAL_VERSION}_{video_id}_{suffix}.npy").is_file()]
 
 
 def _extract_dual_one(video_id):
     """Extract deterministic IMAGE-mode Tasks Vision Hand+Pose views (full 800p + adaptive 512x384 4:3 crop)."""
     existing = _existing_tasks_dual_npys(video_id)
+    if _WORKER_TASKS_ERROR:
+        return video_id, [str(p) for p in existing], _WORKER_TASKS_ERROR
     video = video_cache.cache_path("videos", video_id)
     if not os.path.isfile(video):
         return video_id, [str(p) for p in existing], "video_not_cached"
@@ -188,7 +181,7 @@ def _extract_dual_one(video_id):
             return frames
 
     for suffix, crop_43 in (("full", False), ("crop", True)):
-        out = base / f"v6_{video_id}_{suffix}.npy"
+        out = base / f"{TASKS_DUAL_VERSION}_{video_id}_{suffix}.npy"
         if out.is_file():
             cached_frames = np.load(out, allow_pickle=False)
             if _variants(cached_frames, 1.0, reference=True) is not None:
@@ -221,8 +214,6 @@ def _extract_dual_one(video_id):
 
 
 def _download_one(video_id):
-    if _existing_npy(video_id) is not None:
-        return video_id, True
     path = video_cache.ensure_cached("videos", video_id, timeout=25)
     return video_id, bool(path)
 
@@ -452,9 +443,9 @@ def main():
     parser.add_argument("--extract-only", action="store_true", help="Only download & extract .npy files without packing index")
     parser.add_argument("--sync-dictionary", action="store_true", help="Sync dictionary metadata from qipedc.moet.gov.vn first")
     parser.add_argument("--extractor", choices=["holistic", "dual", "hybrid"], default="hybrid",
-                        help="holistic=canonical v3, dual=prefer v4 full+crop, hybrid=keep v3 and available v4 views")
-    parser.add_argument("--dual-scope", choices=["none", "common", "all"], default="none",
-                        help="Which subset to extract fresh v4 Dual Hand+Pose (full + 4:3 crop) views for")
+                        help="holistic=canonical v3, dual=prefer Tasks Vision views, hybrid=keep both sources")
+    parser.add_argument("--dual-scope", choices=["new", "none", "common", "all"], default="new",
+                        help="Which subset gets Tasks Vision views (new=uncached sources in hybrid mode)")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -469,8 +460,27 @@ def main():
     unique_vids = dictionary_video_ids() if args.scope == "all" and not args.limit else live_vids
     print(f"[index] Extracting {len(unique_vids)} source videos; {len(live_vids)} eligible live videos (scope={args.scope})", flush=True)
 
-    # 1. Parallel download missing QIPEDC videos
-    missing_vids = [v for v in unique_vids if _existing_npy(v) is None and not os.path.isfile(video_cache.cache_path("videos", v))]
+    dual_target_vids = []
+    if args.extractor == "dual" or args.dual_scope in ("common", "all"):
+        if args.dual_scope == "common" and args.scope == "all":
+            common_entries = select_entries("common", include_variants=True)
+            dual_target_vids = list(dict.fromkeys(vid for _, vid, _ in common_entries))
+            # Always include official audit confusable-group videos (e.g. tuan-lenh) even if marked non-common
+            from backend.training.audit_qipedc_self_eval import CONFUSABLE_GROUPS
+            by_id = load_lexicon()["by_id"]
+            for _, gids in CONFUSABLE_GROUPS:
+                for eid in gids:
+                    if (entry := by_id.get(eid)) and (gv := _video_id_of(entry)) and gv not in dual_target_vids:
+                        dual_target_vids.append(gv)
+        else:
+            dual_target_vids = live_vids
+    elif args.extractor == "hybrid" and args.dual_scope == "new":
+        dual_target_vids = [v for v in live_vids if _existing_npy(v) is None]
+    to_dual = [v for v in dual_target_vids if len(_existing_tasks_dual_npys(v)) < 2]
+
+    # A cached v3 skeleton cannot produce the new views. Download their source video too.
+    download_ids = dict.fromkeys([*(v for v in unique_vids if _existing_npy(v) is None), *to_dual])
+    missing_vids = [v for v in download_ids if not os.path.isfile(video_cache.cache_path("videos", v))]
     print(f"[index] Downloading {len(missing_vids)} missing videos...", flush=True)
     dl_ok = 0
     if missing_vids:
@@ -498,27 +508,12 @@ def main():
                     print(f"[index] Extracted {i}/{len(to_extract)} (total_npy={len(vid_to_npy)}, err={ext_err}, elapsed={time.perf_counter()-t0:.1f}s)", flush=True)
 
     # 2b. Optional parallel Dual Hand+Pose (full + auto 4:3 webcam crop) extraction
-    dual_target_vids = []
-    if args.extractor == "dual" or args.dual_scope != "none":
-        if args.dual_scope == "common" and args.scope == "all":
-            common_entries = select_entries("common", include_variants=True)
-            dual_target_vids = list(dict.fromkeys(vid for _, vid, _ in common_entries))
-            # Always include official audit confusable-group videos (e.g. tuan-lenh) even if marked non-common
-            from backend.training.audit_qipedc_self_eval import CONFUSABLE_GROUPS
-            by_id = load_lexicon()["by_id"]
-            for _, gids in CONFUSABLE_GROUPS:
-                for eid in gids:
-                    if (entry := by_id.get(eid)) and (gv := _video_id_of(entry)) and gv not in dual_target_vids:
-                        dual_target_vids.append(gv)
-        else:
-            dual_target_vids = live_vids
-    to_dual = [v for v in dual_target_vids if len(_existing_tasks_dual_npys(v)) < 2]
     if to_dual:
         from backend.training.ingest_videos import ensure_tasks_vision_models
         try:
             ensure_tasks_vision_models()
         except Exception as exc:  # noqa: BLE001
-            print(f"[index] Warning: Tasks Vision model prefetch failed ({exc}); workers will fall back if needed.", flush=True)
+            print(f"[index] Tasks Vision model prefetch failed ({exc}); workers will retry.", flush=True)
         print(f"[index] Extracting Tasks Vision Dual Hand+Pose (full + 4:3 crop) for {len(to_dual)} videos (workers={args.extract_workers})...", flush=True)
         dual_ok = 0
         dual_err = 0
@@ -526,8 +521,9 @@ def main():
             for i, (vid, paths, err) in enumerate(pool.map(_extract_dual_one, to_dual, chunksize=4), start=1):
                 if paths:
                     dual_ok += 1
-                else:
+                if err:
                     dual_err += 1
+                    print(f"[index] {vid}: {err}", flush=True)
                 if i % 50 == 0 or i == len(to_dual):
                     print(f"[index] Dual extracted {i}/{len(to_dual)} (ok={dual_ok}, err={dual_err}, elapsed={time.perf_counter()-t0:.1f}s)", flush=True)
 

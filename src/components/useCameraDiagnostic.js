@@ -189,7 +189,7 @@ export function useCameraDiagnostic() {
     const session = sessionRef.current;
     const relativeTime = (frame) => {
       const timestamp = times?.[frame];
-      return Number.isFinite(timestamp) && includesTime(timestamp) ? Math.round(timestamp - session.start) : null;
+      return Number.isFinite(timestamp) ? Math.round(timestamp - session.start) : null;
     };
     const diag = data?.diagnostic || null;
     const backendExplanation = diag?.decision?.explanation || null;
@@ -216,6 +216,8 @@ export function useCameraDiagnostic() {
       windowFrames: meta?.windowFrames ?? diag?.raw_frames ?? (Array.isArray(times) ? times.length : null),
       windowDurationMs: meta?.windowDurationMs ?? (Array.isArray(times) && times.length >= 2
         ? Math.round(times[times.length - 1] - times[0]) : null),
+      windowStartMs: relativeTime(0),
+      windowEndMs: relativeTime((times?.length ?? 0) - 1),
       payloadKB: meta?.payloadKB ?? null,
       isFlush: Boolean(meta?.isFlush),
       source: data?.source || source,

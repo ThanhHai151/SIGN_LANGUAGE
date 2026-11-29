@@ -29,8 +29,8 @@ import { Workspace, WorkspaceDialog } from './Workspace';
 import { getEpochSecondsNow, createMonotonicTimestampGenerator } from './pilotProtocol.js';
 import { HandTrackerStabilizer } from '../utils/handTrackerStabilizer';
 import { createAcceleratedTracker } from '../utils/fastVisionTracker';
-import { evaluateCameraFraming, AdaptivePerfController } from '../utils/cameraFraming';
-import { isValidWordRecognitionData, extractRejectReason, sanitizeWordTopK } from '../utils/wordScopeGuard';
+import { evaluateCameraFraming, isSigningHandOccluded, AdaptivePerfController } from '../utils/cameraFraming';
+import { isValidWordRecognitionData, sanitizeWordTopK } from '../utils/wordScopeGuard';
 
 // Bảng ánh xạ phát âm TTS chuẩn cho từng chữ số (chỉ đọc tên số, không có tiền tố "số")
 const DIGIT_TTS_MAP = {
@@ -78,11 +78,32 @@ export function isShortGesturesEnabled() {
   return saved !== '0';
 }
 
+const LIVE_PAYLOAD_MAX_FRAMES = 40;
+
+function downsampleSequencePayload(seq, ts, maxFrames = LIVE_PAYLOAD_MAX_FRAMES) {
+  if (!seq || seq.length <= maxFrames) {
+    return { seq, ts };
+  }
+  const n = seq.length;
+  const outSeq = new Array(maxFrames);
+  const outTs = new Array(maxFrames);
+  const last = n - 1;
+  const step = last / (maxFrames - 1);
+  for (let i = 0; i < maxFrames; i += 1) {
+    const idx = i === maxFrames - 1 ? last : Math.round(i * step);
+    outSeq[i] = seq[idx];
+    outTs[i] = ts[idx];
+  }
+  return { seq: outSeq, ts: outTs };
+}
+
 function newLiveWordState() {
   return { lastHand: -Infinity, lastRequest: -Infinity, firstMotion: null,
     candidate: null, votes: 0, token: null, template: false, quiet: 0,
-    templateCandidate: null, templateVotes: 0, pending: null,
-    hadFastMotion: false, stillSince: null, flushed: false, settledFlushed: false, releaseFlushed: false,
+    templateCandidate: null, templateVotes: 0,
+    flushQueue: [], pendingPreview: null, rttEma: 280,
+    hadFastMotion: false, fastMotionFrames: 0, stillSince: null, stillJitterFrames: 0, lastStillDurationMs: 0,
+    flushed: false, settledFlushed: false, releaseFlushed: false,
     pairedFrames: 0, singleAfterPairFrames: 0,
     singleFrames: 0, pairAfterSingleFrames: 0,
     cooldownUntil: -Infinity, lastCommittedToken: null, lastCommittedAt: -Infinity };
@@ -146,8 +167,6 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState(null);
-  const [detailedTracking, setDetailedTracking] = useState(false);
-  const detailedTrackingRef = useRef(false);
 
   // TIÊU CHÍ A: Phạm vi nhận diện: 'hands' (Bàn tay - 60 FPS) | 'holistic' (Toàn thân - 75 Khớp)
   const [recognitionScope, setRecognitionScope] = useState(practiceEntry ? 'holistic' : 'hands');
@@ -189,11 +208,9 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
   const [sstcnTopicsInfo, setSstcnTopicsInfo] = useState(null);
   const [selectedTopic, setSelectedTopic] = useState('');
   const selectedTopicRef = useRef('');
-  const [vocabScope, setVocabScope] = useState('all'); // 'all' (2-tier ưu tiên thông dụng) | 'common' (~730 từ thông dụng)
+  const [vocabScope, setVocabScope] = useState('all'); // 'all' (2-tier ưu tiên thông dụng · đủ 3.240 từ) | 'common' (~720 từ thông dụng)
   const vocabScopeRef = useRef('all');
-  const [wordCaptureMode, setWordCaptureMode] = useState('continuous'); // 'continuous' | 'record'
-  const wordCaptureModeRef = useRef('continuous');
-  const [recordPhase, setRecordPhase] = useState('idle'); // 'idle' | 'preparing' | 'recording'
+  const [recordPhase, setRecordPhase] = useState('idle'); // 'idle' | 'preparing' | 'recording' (chỉ dùng cho Luyện tập / Hiệu chỉnh)
   const recordPhaseRef = useRef('idle');
   const recordPurposeRef = useRef(null);
   const [recordCountdown, setRecordCountdown] = useState(0);
@@ -224,11 +241,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
   }, [vocabScope]);
 
   useEffect(() => {
-    wordCaptureModeRef.current = wordCaptureMode;
-  }, [wordCaptureMode]);
-
-  useEffect(() => {
-    if (practiceEntry || conversionMode !== 'words' || wordCaptureMode !== 'continuous' || !cameraActive) return;
+    if (practiceEntry || conversionMode !== 'words' || !cameraActive) return;
     let active = true;
     const extra = (liveQipedcWords || []).map(({ id }) => id);
     Promise.allSettled([prepareQipedcLive(), ...extra.map((id) => prepareQipedcLive(id))]).then((results) => {
@@ -242,7 +255,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
       });
     });
     return () => { active = false; };
-  }, [practiceEntry, conversionMode, wordCaptureMode, cameraActive, liveQipedcWords]);
+  }, [practiceEntry, conversionMode, cameraActive, liveQipedcWords]);
 
   useEffect(() => {
     recordPhaseRef.current = recordPhase;
@@ -367,90 +380,16 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           aspect_ratio: videoRef.current?.videoWidth / videoRef.current?.videoHeight || 1,
         });
         if (res && res.success) {
-          setCalibrationMsg(`Đã lưu mẫu #${res.sample_count} cho “${res.label}”. Camera Tự do sẽ dùng ở lượt tiếp theo.`);
+          setCalibrationMsg(`Đã lưu mẫu #${res.sample_count} cho “${res.label}”. Chế độ Từ vựng sẽ tự dùng ở lượt tiếp theo.`);
           fetchCalibrationSummary().then((s) => {
             if (s && s.success) setCalibrationTotal(s.total_samples || 0);
           });
         } else {
           setCalibrationMsg(`Lỗi lưu mẫu: ${res?.error || 'unknown'}`);
         }
-      } else {
-        const captureGeneration = requestGenRef.current;
-        const captureTopic = selectedTopicRef.current;
-        const resp = await sendSequenceForRecognition(
-          frames,
-          confidenceThreshold,
-          'words',
-          {
-            tracker_engine: trackerEngineRef.current,
-            capture_mode: 'record_3s',
-            raw_frames: frames.length,
-          },
-          {
-            topic_id: captureTopic || null,
-            timestamps: tsList,
-            aspect_ratio: videoRef.current?.videoWidth / videoRef.current?.videoHeight || 1,
-            include_word_candidates: true,
-          }
-        );
-        if (captureGeneration !== requestGenRef.current || captureTopic !== selectedTopicRef.current) return;
-        if (resp && resp.success && resp.data) {
-          const data = resp.data;
-          updateWordSuggestions(data);
-          const validWord = isValidWordRecognitionData(data);
-          diagnostic.addPrediction(
-            tsList.at(-1),
-            data,
-            tsList,
-            'sstcn',
-            validWord && data.confirmed ? data.new_token : null
-          );
-          if (!validWord) {
-            setCurrentResult({
-              sign: 'NEUTRAL',
-              label: data.label || 'Từ nằm ngoài phạm vi nhận diện cho phép',
-              confidence: 0,
-              type: data.category || 'dynamic_sign',
-              description: '',
-              category: data.category || 'Trạng thái',
-              video_url: '',
-              region: data.region || null,
-              scopeRejected: Boolean(data.scope_rejected),
-              rejectReason: extractRejectReason(data),
-            });
-          } else {
-            setCurrentResult({
-              sign: data.sign,
-              label: data.label,
-              confidence: data.confidence,
-              type: data.category || 'dynamic_sign',
-              description: data.description,
-              category: data.category,
-              video_url: data.video_url,
-              region: data.region,
-            });
-            if (data.confirmed && data.new_token && data.sign !== 'NEUTRAL') {
-              commitCaption(data.new_token);
-              if (ttsEnabledRef.current) speakVietnamese(data.new_token);
-            }
-          }
-        }
       }
     }, 5000);
     recordTimersRef.current = [t1, t2, t3, t4, t5];
-  };
-
-  const changeWordCaptureMode = (mode) => {
-    if (wordCaptureModeRef.current === mode || recordPhaseRef.current !== 'idle') return;
-    diagnostic.stop();
-    wordCaptureModeRef.current = mode;
-    requestGenRef.current += 1;
-    isInferringRef.current = false;
-    liveWordsRef.current = newLiveWordState();
-    setWordSuggestions([]);
-    sequenceBufferRef.current = [];
-    windowTimestampsRef.current = [];
-    setWordCaptureMode(mode);
   };
 
   // Trạng thái kết quả nhận diện
@@ -691,7 +630,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
   const createTracker = async (engine) => {
     return createAcceleratedTracker({
       engine,
-      detailed: detailedTrackingRef.current,
+      detailed: false,
       onHandsResults: onHandsResultsFast,
       onHolisticResults: onHolisticResultsFast,
     });
@@ -850,8 +789,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           }
 
           const now = performance.now();
-          const detailed = detailedTrackingRef.current;
-          const perfPlan = perfControllerRef.current.nextFramePlan({ detailed });
+          const perfPlan = perfControllerRef.current.nextFramePlan();
           if (!isFrameBusyRef.current && videoRef.current.readyState >= 2 && now - lastFrameSentTimeRef.current >= perfPlan.minIntervalMs) {
             isFrameBusyRef.current = true;
             lastFrameSentTimeRef.current = now;
@@ -1053,17 +991,6 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
         isFrameBusyRef.current = false;
       }
     }
-  };
-
-  const changeDetailedTracking = (enabled) => {
-    detailedTrackingRef.current = enabled;
-    setDetailedTracking(enabled);
-    requestGenRef.current += 1;
-    isInferringRef.current = false;
-    liveWordsRef.current = newLiveWordState();
-    setWordSuggestions([]);
-    setCurrentResult({ sign: 'NEUTRAL', label: 'Đang chờ động tác từ vựng…', confidence: 0 });
-    if (cameraActiveRef.current) switchTrackerEngine('holistic', true);
   };
 
   // Xử lý chuyển đổi độc lập TIÊU CHÍ A: Phạm vi nhận diện
@@ -1396,8 +1323,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
       leftHandLandmarks: stabilized.modelLeft,
       rightHandLandmarks: stabilized.modelRight,
     };
-    const usesLiveWords = conversionModeRef.current === 'words' && wordCaptureModeRef.current === 'continuous' &&
-      recordPhaseRef.current === 'idle';
+    const usesLiveWords = conversionModeRef.current === 'words' && recordPhaseRef.current === 'idle';
     // Keep extrapolation for drawing. Real observations delimit the recognition sequence;
     // the backend can interpolate short gaps between observed landmarks.
     const recordingWords = conversionModeRef.current === 'words' && recordPhaseRef.current === 'recording';
@@ -1481,10 +1407,13 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
         maxWristSpeed: stabilized.maxWristSpeed,
         maxFingerSpeed: stabilized.maxFingerSpeed,
         handsClasped: stabilized.handsClasped,
-        modelComplexity: detailedTrackingRef.current ? 1 : 0,
+        modelComplexity: 0,
         processingResolution: holisticCanvasRef.current
           ? `${holisticCanvasRef.current.width}x${holisticCanvasRef.current.height}` : null,
         poseWristsRaised,
+        possibleHandOcclusion: stabilized.handsClasped || isSigningHandOccluded(
+          poseLms, recognitionResults.leftHandLandmarks, recognitionResults.rightHandLandmarks,
+        ),
       }
     );
   };
@@ -1560,8 +1489,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
 
     // 2. CHẾ ĐỘ 1: CHUỖI ĐỘNG VSL (SSTCN-Attention 30-Frame Sliding Window)
     if (currentRecognitionMode === 'sequence') {
-      const liveWords = currentConversionMode === 'words' && wordCaptureModeRef.current === 'continuous' &&
-        recordPhaseRef.current === 'idle';
+      const liveWords = currentConversionMode === 'words' && recordPhaseRef.current === 'idle';
       let liveState = liveWordsRef.current;
       let isEndOfGestureFlush = false;
       let transitionPayloadOverride = null;
@@ -1576,55 +1504,90 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           if ((liveState.singleFrames || 0) >= 10) {
             liveState.pairAfterSingleFrames = (liveState.pairAfterSingleFrames || 0) + 1;
           }
-        } else if (singleHandNow) {
+        } else if (singleHandNow && !diagMeta?.possibleHandOcclusion) {
           liveState.singleFrames = (liveState.singleFrames || 0) + 1;
           liveState.pairAfterSingleFrames = 0;
-          if ((liveState.pairedFrames || 0) >= 10 && !diagMeta?.handsClasped) {
+          if ((liveState.pairedFrames || 0) >= 10) {
             liveState.singleAfterPairFrames = (liveState.singleAfterPairFrames || 0) + 1;
           }
-        } else if (!hasHands) {
+        } else {
           liveState.singleAfterPairFrames = 0;
           liveState.pairAfterSingleFrames = 0;
         }
+        let chainedBurstSplit = false;
         if (hasHands) {
-          if (wristSpeed >= 0.022 || fingerSpeed >= 0.018) {
-            liveState.fastMotionFrames = (liveState.fastMotionFrames || 0) + 1;
-            if (liveState.fastMotionFrames >= 3) {
-              // If the previous sign already settled and flushed, trim old pre-pause frames
-              // when a fresh motion burst starts so consecutive signs never merge into one window.
-              if (liveState.settledFlushed && sequenceBufferRef.current.length > 6) {
-                const keepOnset = Math.min(4, sequenceBufferRef.current.length);
-                sequenceBufferRef.current = sequenceBufferRef.current.slice(-keepOnset);
-                windowTimestampsRef.current = windowTimestampsRef.current.slice(-keepOnset);
-                liveState.pairedFrames = bothHandsNow ? keepOnset : 0;
-                liveState.singleFrames = singleHandNow ? keepOnset : 0;
-                liveState.singleAfterPairFrames = 0;
-                liveState.pairAfterSingleFrames = 0;
-                liveState.templateCandidate = null;
-                liveState.templateVotes = 0;
-                liveState.candidate = null;
-                liveState.votes = 0;
-                diagnostic.addPipelineEvent(now, 'settled_burst_split', {
-                  keptFrames: keepOnset,
-                  wristSpeed: Number(wristSpeed.toFixed(4)),
-                });
-              }
-              liveState.hadFastMotion = true;
-              liveState.flushed = false;
-              liveState.settledFlushed = false;
-              liveState.releaseFlushed = false;
+          if (wristSpeed >= 0.022 || fingerSpeed >= 0.020) {
+            if (liveState.stillSince !== null) {
+              liveState.lastStillDurationMs = Math.max(liveState.lastStillDurationMs || 0, now - liveState.stillSince);
             }
-            liveState.stillSince = null;
-          } else if (wristSpeed >= 0.014 || fingerSpeed >= 0.011) {
-            liveState.stillSince = null;
+            liveState.stillJitterFrames = (liveState.stillJitterFrames || 0) + 1;
+            const strongWristMove = wristSpeed >= 0.022;
+            const confirmedMove = strongWristMove || liveState.stillJitterFrames >= 2;
+            if (confirmedMove) {
+              liveState.fastMotionFrames = (liveState.fastMotionFrames || 0) + 1;
+              if (liveState.fastMotionFrames >= 3) {
+                // If the previous sign already settled and flushed, trim old pre-pause frames
+                // when a fresh motion burst starts so consecutive signs never merge into one window.
+                if (liveState.settledFlushed && sequenceBufferRef.current.length > 6) {
+                  const keepOnset = Math.min(4, sequenceBufferRef.current.length);
+                  sequenceBufferRef.current = sequenceBufferRef.current.slice(-keepOnset);
+                  windowTimestampsRef.current = windowTimestampsRef.current.slice(-keepOnset);
+                  liveState.pairedFrames = bothHandsNow ? keepOnset : 0;
+                  liveState.singleFrames = singleHandNow ? keepOnset : 0;
+                  liveState.singleAfterPairFrames = 0;
+                  liveState.pairAfterSingleFrames = 0;
+                  liveState.templateCandidate = null;
+                  liveState.templateVotes = 0;
+                  liveState.candidate = null;
+                  liveState.votes = 0;
+                  diagnostic.addPipelineEvent(now, 'settled_burst_split', {
+                    keptFrames: keepOnset,
+                    wristSpeed: Number(wristSpeed.toFixed(4)),
+                  });
+                } else if (
+                  !liveState.settledFlushed &&
+                  (liveState.lastStillDurationMs || 0) >= 220 &&
+                  sequenceBufferRef.current.length >= 18 &&
+                  (now - windowTimestampsRef.current[0]) >= 2050
+                ) {
+                  // Safety net: user chained two consecutive signs with a brief 220..339ms pause
+                  // after a mature (>2s) window — flush the prior sign and start the new burst cleanly.
+                  chainedBurstSplit = true;
+                }
+                liveState.hadFastMotion = true;
+                liveState.flushed = false;
+                liveState.settledFlushed = false;
+                liveState.releaseFlushed = false;
+                liveState.lastStillDurationMs = 0;
+              }
+              liveState.stillSince = null;
+            }
+          } else if (wristSpeed >= 0.014 || fingerSpeed >= 0.020) {
+            if (wristSpeed >= 0.014) {
+              if (liveState.stillSince !== null) {
+                liveState.lastStillDurationMs = Math.max(liveState.lastStillDurationMs || 0, now - liveState.stillSince);
+              }
+              liveState.stillSince = null;
+              liveState.stillJitterFrames = 0;
+            } else {
+              liveState.stillJitterFrames = (liveState.stillJitterFrames || 0) + 1;
+              if (liveState.stillJitterFrames >= 2) {
+                if (liveState.stillSince !== null) {
+                  liveState.lastStillDurationMs = Math.max(liveState.lastStillDurationMs || 0, now - liveState.stillSince);
+                }
+                liveState.stillSince = null;
+              }
+            }
           } else if (liveState.hadFastMotion) {
+            liveState.stillJitterFrames = 0;
             liveState.stillSince ??= now;
             if (liveState.settledFlushed) {
               liveState.fastMotionFrames = 0;
             }
           }
         }
-        // Kết thúc động tác (hạ tay, chuyển cấu hình 2 tay <-> 1 tay liên tiếp, hoặc dừng yên >= 540ms):
+        // Kết thúc động tác (hạ tay, chuyển cấu hình 2 tay <-> 1 tay liên tiếp, dừng yên >= 340..420ms,
+        // hoặc bắt đầu nhịp mới sau khoảng nghỉ ngắn trên cửa sổ dài >= 2s):
         // đánh giá ngay 1 lượt hoàn tất thay vì để 2 động tác liên tiếp trộn thành 1 mảng lai!
         const bufLen = sequenceBufferRef.current.length;
         const bufDuration = bufLen >= 2 ? now - windowTimestampsRef.current[0] : 0;
@@ -1632,6 +1595,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
         const handTransition2to1 = Boolean(
           (liveState.pairedFrames || 0) >= 10 &&
           (liveState.singleAfterPairFrames || 0) >= 6 &&
+          now - windowTimestampsRef.current[bufLen - liveState.singleAfterPairFrames + 1] >= 300 &&
           bufLen >= 16
         );
         const handTransition1to2 = Boolean(
@@ -1640,39 +1604,45 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           bufLen >= 16
         );
         const handTransitionFlush = handTransition2to1 || handTransition1to2;
+        const settleHoldMs = bufDuration >= 1250 ? 340 : 420;
         const settledAfterMotion = Boolean(
           hasHands && liveState.hadFastMotion && !liveState.settledFlushed &&
-          liveState.stillSince !== null && (now - liveState.stillSince >= 540)
+          liveState.stillSince !== null && (now - liveState.stillSince >= settleHoldMs)
         );
         const releasedAfterMotion = Boolean(
-          !hasHands && !poseWristsRaised && !liveState.releaseFlushed &&
-          Number.isFinite(liveState.lastHand) && (now - liveState.lastHand >= 140)
+          !hasHands && !liveState.releaseFlushed && Number.isFinite(liveState.lastHand) &&
+          now - liveState.lastHand >= (poseWristsRaised ? 500 : 140)
         );
         if (
           !inPostCommitCooldown && !liveState.token && !liveState.template &&
-          (settledAfterMotion ? (now - lastFlushTimeRef.current >= 450) : (now - lastFlushTimeRef.current >= 220)) &&
-          bufLen >= 10 && bufDuration >= 480 && (handTransitionFlush || settledAfterMotion || releasedAfterMotion)
+          (settledAfterMotion ? (now - lastFlushTimeRef.current >= 420) : (now - lastFlushTimeRef.current >= 220)) &&
+          bufLen >= 10 && bufDuration >= 480 && (handTransitionFlush || chainedBurstSplit || settledAfterMotion || releasedAfterMotion)
         ) {
           isEndOfGestureFlush = true;
           liveState.flushed = true;
-          if (handTransitionFlush) {
-            const keepTail = handTransition2to1
-              ? (liveState.singleAfterPairFrames || 6)
-              : (liveState.pairAfterSingleFrames || 6);
+          if (handTransitionFlush || chainedBurstSplit) {
+            const keepTail = chainedBurstSplit
+              ? Math.min(4, Math.max(3, liveState.fastMotionFrames || 3))
+              : (handTransition2to1
+                ? (liveState.singleAfterPairFrames || 6)
+                : (liveState.pairAfterSingleFrames || 6));
             const splitAt = Math.max(10, bufLen - keepTail);
+            const nextStart = handTransition1to2 ? Math.max(0, splitAt - 3) : splitAt;
             transitionPayloadOverride = {
               seq: sequenceBufferRef.current.slice(0, splitAt),
               ts: windowTimestampsRef.current.slice(0, splitAt),
             };
-            sequenceBufferRef.current = sequenceBufferRef.current.slice(splitAt);
-            windowTimestampsRef.current = windowTimestampsRef.current.slice(splitAt);
-            liveState.pairedFrames = handTransition1to2 ? keepTail : 0;
-            liveState.singleFrames = handTransition2to1 ? keepTail : 0;
+            sequenceBufferRef.current = sequenceBufferRef.current.slice(nextStart);
+            windowTimestampsRef.current = windowTimestampsRef.current.slice(nextStart);
+            const keptNext = sequenceBufferRef.current.length;
+            liveState.pairedFrames = handTransition1to2 ? keptNext : (chainedBurstSplit && bothHandsNow ? keptNext : 0);
+            liveState.singleFrames = handTransition2to1 ? keptNext : (chainedBurstSplit && singleHandNow ? keptNext : 0);
             liveState.singleAfterPairFrames = 0;
             liveState.pairAfterSingleFrames = 0;
             liveState.settledFlushed = false;
             liveState.releaseFlushed = false;
             liveState.flushed = false;
+            liveState.lastStillDurationMs = 0;
             liveState.templateCandidate = null;
             liveState.templateVotes = 0;
             liveState.candidate = null;
@@ -1685,7 +1655,8 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           diagnostic.addPipelineEvent(now, 'end_of_gesture_flush', {
             reason: handTransition2to1 ? 'hand_count_transition_2h_to_1h'
               : (handTransition1to2 ? 'hand_count_transition_1h_to_2h'
-                : (settledAfterMotion ? 'settled_after_motion' : 'released_after_motion')),
+                : (chainedBurstSplit ? 'chained_burst_split'
+                  : (settledAfterMotion ? 'settled_after_motion' : 'released_after_motion'))),
             bufLen,
             bufDurationMs: Math.round(bufDuration),
             wristSpeed: Number(wristSpeed.toFixed(4)),
@@ -1715,7 +1686,10 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           }
           if (!hasHands) return;
         }
-        if (hasHands) liveState.lastHand = now;
+        if (hasHands) {
+          liveState.lastHand = now;
+          liveState.releaseFlushed = false;
+        }
       } else if (!hasHands) {
         missingHandsCountRef.current = (missingHandsCountRef.current || 0) + 1;
         const bufLen = sequenceBufferRef.current.length;
@@ -1767,10 +1741,6 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
 
       // Đẩy frame vào bộ đệm và lưu timestamp frame (bỏ qua push frame trống khi đang flush cuối động tác)
       if (!isEndOfGestureFlush || hasHands) {
-        if (currentConversionMode === 'words' && wordCaptureModeRef.current === 'record') {
-          return;
-        }
-
         sequenceBufferRef.current.push(getKeypointsFn());
         windowTimestampsRef.current.push(now);
       }
@@ -1791,10 +1761,12 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
         : Math.min(100, Math.round((currentLen / SEQ_LEN) * 100));
       updateHUDProgress(progressPercent, liveWords ? Math.min(SEQ_LEN, Math.round((liveSpanMs / 1800) * SEQ_LEN)) : Math.min(currentLen, SEQ_LEN));
 
+      // Tự điều tiết nhịp poll giữa chừng theo RTT thực tế để không nghẽn server yếu / Render
+      const adaptivePollMs = Math.max(320, Math.min(1800, Math.round((liveState.rttEma || 280) * 1.4)));
       const enoughFrames = liveWords
         ? (now >= liveState.cooldownUntil && (
           isEndOfGestureFlush ||
-          (currentLen >= 14 && liveSpanMs >= 850 && now - liveState.lastRequest >= 240)
+          (currentLen >= 14 && liveSpanMs >= 850 && liveState.flushQueue.length === 0 && now - liveState.lastRequest >= adaptivePollMs)
         ))
         : (isEndOfGestureFlush || currentLen >= SEQ_LEN);
       const canQueue = liveWords && (hasHands || isEndOfGestureFlush) && !liveState.template && now >= liveState.cooldownUntil;
@@ -1805,18 +1777,20 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
         const requestVocabScope = vocabScopeRef.current;
         const finalFlushRequest = isEndOfGestureFlush;
         const isStandardShortFlush = !liveWords && isEndOfGestureFlush;
-        const sequencePayload = transitionPayloadOverride
+        const rawSeq = transitionPayloadOverride
           ? transitionPayloadOverride.seq
           : ((liveWords || isStandardShortFlush)
             ? sequenceBufferRef.current.slice(0)
             : sequenceBufferRef.current.slice(-SEQ_LEN));
-
-        // Tính thời lượng thực tế của cửa sổ
-        const recentTimestamps = transitionPayloadOverride
+        const rawTs = transitionPayloadOverride
           ? transitionPayloadOverride.ts
           : ((liveWords || isStandardShortFlush)
             ? windowTimestampsRef.current.slice(0)
             : windowTimestampsRef.current.slice(-SEQ_LEN));
+        // Nén đều chuỗi gửi HTTP về <= 40 frame (DTW luôn nội suy về 24 frame) -> giảm 2-3x payload & độ trễ server!
+        const packed = liveWords ? downsampleSequencePayload(rawSeq, rawTs) : { seq: rawSeq, ts: rawTs };
+        const sequencePayload = packed.seq;
+        const recentTimestamps = packed.ts;
         const windowDurationMs = recentTimestamps.length >= 2
           ? Math.round(recentTimestamps[recentTimestamps.length - 1] - recentTimestamps[0])
           : 0;
@@ -1851,6 +1825,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
 
           debugMeta = {
             tracker_engine: trackerEngineRef.current,
+            tracker_backend: trackerInstanceRef.current?._backend || null,
             active_instance_engine: activeInstanceEngineRef.current || trackerInstanceRef.current?._engineType || 'unknown',
             client_fps: currentClientFps,
             avg_frame_process_ms: avgLat,
@@ -1941,7 +1916,8 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     : (data.sign === 'NEUTRAL' ? 'Backend trả về NEUTRAL' : 'Chưa xác nhận ghi phụ đề'),
                 };
                 if (liveWords) {
-                  if (liveWordsRef.current !== liveState || wordCaptureModeRef.current !== 'continuous' ||
+                  liveState.rttEma = Math.round(0.65 * (liveState.rttEma || 280) + 0.35 * Math.min(5000, Math.max(80, rttMs)));
+                  if (liveWordsRef.current !== liveState ||
                       (selectedTopicRef.current || null) !== requestTopic || vocabScopeRef.current !== requestVocabScope) {
                     if (diagRecording) {
                       diagnostic.addPrediction(now, data, recentTimestamps, 'sstcn', null, false, {
@@ -1976,7 +1952,8 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     Object.assign(liveState, {
                       token: null, template: false, firstMotion: null, candidate: null, votes: 0,
                       templateCandidate: null, templateVotes: 0,
-                      hadFastMotion: false, fastMotionFrames: 0, stillSince: null, flushed: false, settledFlushed: false, releaseFlushed: false,
+                      hadFastMotion: false, fastMotionFrames: 0, stillSince: null, stillJitterFrames: 0, lastStillDurationMs: 0,
+    flushed: false, settledFlushed: false, releaseFlushed: false,
                       pairedFrames: 0, singleAfterPairFrames: 0,
                       singleFrames: 0, pairAfterSingleFrames: 0,
                       lastCommittedToken: null, lastCommittedAt: 0,
@@ -2006,15 +1983,12 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     liveState.templateVotes = liveState.templateCandidate === data.entry_id ? liveState.templateVotes + 1 : 1;
                     liveState.templateCandidate = data.entry_id;
                     const confVal = typeof data.confidence === 'number' ? data.confidence : 0;
-                    const flushFloor = data.match_method === 'hand_shape' ? 0.72 : 0.65;
-                    const midMotionFloor = data.match_method === 'hand_shape' ? 0.90 : 0.86;
-                    const midMotionSettled = (diagMeta?.maxWristSpeed ?? 0) < 0.014;
-                    const strongSingleShot = finalFlushRequest
-                      ? confVal >= flushFloor
-                      : (confVal >= midMotionFloor && midMotionSettled);
+                    const flushFloor = data.match_method === 'hand_shape'
+                      ? 0.72
+                      : (data.hand_count === 2 ? 0.62 : 0.65);
+                    const strongSingleShot = finalFlushRequest && confVal >= flushFloor;
                     const multiVoteFloor = data.match_method === 'hand_shape' ? 0.76 : 0.70;
-                    const waitForCompletion = Boolean(data.requires_user_confirmation) ||
-                      (!finalFlushRequest && data.hand_count === 1 && liveState.templateVotes < 2 && !strongSingleShot);
+                    const waitForCompletion = !finalFlushRequest || Boolean(data.requires_user_confirmation);
                     if (waitForCompletion || (!strongSingleShot && (liveState.templateVotes < 2 || confVal < multiVoteFloor))) {
                       liveState.candidate = null;
                       liveState.votes = 0;
@@ -2044,15 +2018,11 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                   if (data.source === 'qipedc_template' && validWord) {
                     const isRecentDup = data.sign === liveState.lastCommittedToken && (receivedAt - liveState.lastCommittedAt) < 2600;
                     if (isRecentDup) {
-                      if (sequenceBufferRef.current.length > 6) {
-                        sequenceBufferRef.current = sequenceBufferRef.current.slice(-4);
-                        windowTimestampsRef.current = windowTimestampsRef.current.slice(-4);
-                      }
                       liveState.templateCandidate = null;
                       liveState.templateVotes = 0;
                       frontendDecision = {
                         action: 'ignored_recent_duplicate',
-                        reason: `Bỏ qua lặp cùng từ “${data.sign}” trong vòng 2,6s (và cắt đuôi bộ đệm cũ)`,
+                        reason: `Bỏ qua lặp cùng từ “${data.sign}” trong vòng 2,6s`,
                       };
                     } else {
                       token = data.sign;
@@ -2088,9 +2058,10 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     const conf = typeof data.confidence === 'number' ? data.confidence : 0;
                     const elapsedMotion = Math.round(now - liveState.firstMotion);
                     const flushThreshold = Math.max(confidenceThreshold, 0.85);
-                    const readyWord =
+                    const readyWord = finalFlushRequest && (
                       (liveState.votes >= 2 && (elapsedMotion >= 500 || conf >= 0.85)) ||
-                      (finalFlushRequest && !data.requires_live_consensus && conf >= flushThreshold);
+                      (!data.requires_live_consensus && conf >= flushThreshold)
+                    );
                     const isRecentDup = data.sign === liveState.lastCommittedToken && (receivedAt - liveState.lastCommittedAt) < 2600;
                     if (!liveState.token && readyWord && !isRecentDup) {
                       token = data.sign;
@@ -2125,11 +2096,29 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     }
                   }
                   if (committedLiveWord && token && validWord) {
-                    // Làm sạch bộ đệm sau khi chốt từ để người dùng thực hiện liền từ tiếp theo
-                    // mà không bị khóa cứng hay trộn đuôi động tác cũ (chỉ chờ cooldown ngắn 550ms).
-                    sequenceBufferRef.current = sequenceBufferRef.current.slice(-2);
-                    windowTimestampsRef.current = windowTimestampsRef.current.slice(-2);
-                    updateHUDProgress(0, sequenceBufferRef.current.length);
+                    // A transition flush already removed its frames. A delayed
+                    // reply from it must never reset the next sign's segment.
+                    if (!transitionPayloadOverride) {
+                      const commitEndTs = recentTimestamps.at(-1);
+                      const curTs = windowTimestampsRef.current;
+                      const afterIdx = curTs.findIndex((t) => t > commitEndTs);
+                      const keepFrom = Math.max(0, (afterIdx >= 0 ? afterIdx : curTs.length) - 2);
+                      sequenceBufferRef.current = sequenceBufferRef.current.slice(keepFrom);
+                      windowTimestampsRef.current = curTs.slice(keepFrom);
+                      updateHUDProgress(0, sequenceBufferRef.current.length);
+                      Object.assign(liveState, {
+                        hadFastMotion: false,
+                        fastMotionFrames: 0,
+                        stillSince: null,
+                        flushed: false,
+                        settledFlushed: false,
+                        releaseFlushed: !hasHands && afterIdx < 0,
+                        pairedFrames: 0,
+                        singleAfterPairFrames: 0,
+                        singleFrames: 0,
+                        pairAfterSingleFrames: 0,
+                      });
+                    }
                     Object.assign(liveState, {
                       token: null,
                       template: false,
@@ -2138,25 +2127,15 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                       candidate: null,
                       votes: 0,
                       firstMotion: null,
-                      hadFastMotion: false,
-                      stillSince: null,
-                      flushed: false,
-                      settledFlushed: false,
-                      releaseFlushed: false,
-                      pairedFrames: 0,
-                      singleAfterPairFrames: 0,
-                      singleFrames: 0,
-                      pairAfterSingleFrames: 0,
-                      pending: null,
-                      cooldownUntil: receivedAt + 550,
+                      pendingPreview: null,
                       lastCommittedToken: token,
                       lastCommittedAt: receivedAt,
                     });
                     if (diagRecording) {
-                      diagnostic.addPipelineEvent(receivedAt, 'post_commit_window_reset', {
+                      diagnostic.addPipelineEvent(receivedAt, 'post_commit_window_update', {
                         reqId,
                         committedToken: token,
-                        cooldownMs: 550,
+                        keptFrames: sequenceBufferRef.current.length,
                       });
                     }
                   } else if (token && validWord) {
@@ -2221,30 +2200,45 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
             .finally(() => {
               if (currentGen === requestGenRef.current) {
                 isInferringRef.current = false;
-                if (liveWords && liveWordsRef.current === liveState && wordCaptureModeRef.current === 'continuous') {
-                  const pending = liveState.pending;
-                  liveState.pending = null;
-                  if (pending && !liveState.template && (selectedTopicRef.current || null) === requestTopic &&
-                      vocabScopeRef.current === requestVocabScope) pending.submit();
+                if (liveWords && liveWordsRef.current === liveState) {
+                  const nextFlush = liveState.flushQueue.shift() || null;
+                  const nextPreview = nextFlush ? null : liveState.pendingPreview;
+                  liveState.pendingPreview = null;
+                  const nextJob = nextFlush || nextPreview;
+                  if (nextJob && !liveState.template && (selectedTopicRef.current || null) === requestTopic &&
+                      vocabScopeRef.current === requestVocabScope) nextJob.submit();
                 }
               }
             });
         };
 
         if (isInferringRef.current) {
-          // Luôn thay thế bằng cửa sổ MỚI NHẤT để không bao giờ bỏ lỡ pha mở ngón / kết thúc động tác
-          // (chỉ giữ nguyên nếu cửa sổ đang chờ là flush cuối động tác còn cửa sổ mới không phải flush).
-          if (!liveState.pending || finalFlushRequest || !liveState.pending.isFlush) {
-            liveState.pending = { isFlush: finalFlushRequest, submit };
+          // Hàng đợi FIFO giữ tối đa 3 lượt flush hoàn tất để KHÔNG BAO GIỜ đè mất cử chỉ đã làm xong (vd: học giỏi, đi)
+          // khi server/Render phản hồi chậm; lượt poll giữa chừng chỉ giữ ở ô preview riêng và nhường toàn bộ cho flush!
+          if (finalFlushRequest) {
+            if (liveState.flushQueue.length >= 3) {
+              liveState.flushQueue.shift();
+            }
+            liveState.flushQueue.push({ isFlush: true, submit });
+            liveState.pendingPreview = null;
             diagnostic.addPipelineEvent(now, 'request_pending_queued', {
               bufLen: sequencePayload.length,
               windowDurationMs,
-              isFlush: finalFlushRequest,
+              isFlush: true,
+              flushQueueLen: liveState.flushQueue.length,
+            });
+          } else if (liveState.flushQueue.length === 0) {
+            liveState.pendingPreview = { isFlush: false, submit };
+            diagnostic.addPipelineEvent(now, 'request_pending_queued', {
+              bufLen: sequencePayload.length,
+              windowDurationMs,
+              isFlush: false,
             });
           } else {
             diagnostic.addPipelineEvent(now, 'request_pending_kept_flush', {
               bufLen: sequencePayload.length,
               windowDurationMs,
+              flushQueueLen: liveState.flushQueue.length,
             });
           }
         } else {
@@ -2738,7 +2732,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                   ))}
                 </select>
               </label>
-              {wordCaptureMode === 'continuous' && !selectedTopic && (
+              {!selectedTopic && (
                 <label className="control-field">
                   Phạm vi QIPEDC
                   <select value={vocabScope} onChange={(event) => {
@@ -2747,33 +2741,13 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
                     setVocabScope(next);
                     setWordSuggestions([]);
                   }}>
-                    <option value="all">Thông minh (ưu tiên thông dụng · 3.240 từ)</option>
-                    <option value="common">Chỉ từ thông dụng (~730 từ · nhanh nhất)</option>
+                    <option value="all">Thông minh (ưu tiên thông dụng · đủ 3.240 từ)</option>
+                    <option value="common">Chỉ từ thông dụng (~720 từ · nhanh nhất)</option>
                   </select>
                 </label>
               )}
-              <div className="control-grid">
-                <button type="button" aria-pressed={wordCaptureMode === 'continuous'}
-                  className={`btn ${wordCaptureMode === 'continuous' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => changeWordCaptureMode('continuous')}>Tự do</button>
-                <button type="button" aria-pressed={wordCaptureMode === 'record'}
-                  className={`btn ${wordCaptureMode === 'record' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => changeWordCaptureMode('record')}>Theo nhịp 3 giây</button>
-              </div>
-              {wordCaptureMode === 'record' && (
-                <button type="button" className="btn btn-secondary" disabled={recordPhase !== 'idle'}
-                  onClick={() => startTimedCapture('predict')}>
-                  {recordPhase === 'idle' ? 'Ghi và nhận diện' : `Còn ${recordCountdown} giây`}
-                </button>
-              )}
             </>
           )}
-          <label className="control-checkbox" title="Xử lý hình đến 640 px với MediaPipe Holistic Full">
-            <input type="checkbox" checked={detailedTracking}
-              disabled={cameraLoading || recordPhase !== 'idle' || diagnostic.status !== 'idle'}
-              onChange={(event) => changeDetailedTracking(event.target.checked)} />
-            Bám tay chi tiết
-          </label>
         </section>
       )}
 
@@ -3001,9 +2975,10 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
       <WorkspaceDialog dialogRef={diagnosticDialogRef} title="Chẩn đoán camera (10 giây · Full Log)">
         <CameraDiagnostic capture={diagnostic} cameraActive={cameraActive}
           stream={() => videoRef.current?.srcObject} mode={conversionMode}
-          captureMode={conversionMode === 'words' && wordCaptureMode === 'continuous' && !practiceEntry ? 'live_words' : 'other'}
+          captureMode={conversionMode === 'words' && !practiceEntry ? 'live_words' : 'other'}
           timed={recordPhase !== 'idle'} topic={selectedTopic} expectedSign={practiceEntry?.word}
-          trackerEngine={trackerEngine} detailedTracking={detailedTracking}
+          trackerEngine={trackerEngine} detailedTracking={false}
+          getTrackerBackend={() => trackerInstanceRef.current?._backend}
           getResolution={() => (holisticCanvasRef.current ? `${holisticCanvasRef.current.width}x${holisticCanvasRef.current.height}` : null)} />
       </WorkspaceDialog>
 

@@ -983,6 +983,53 @@ def test_studio_transit_trim_catches_4x3_crop_exit_drop_without_clipping_steady_
     assert qipedc_live._find_studio_transit_trim(wy_steady) == (0, 0)
 
 
+def test_sstcn_boundary_corroboration_requires_completed_and_measured_sign(monkeypatch):
+    features = np.zeros((1, qipedc_live.FRAMES, 2, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    observed = np.ones(features.shape[:-1], dtype=bool)
+    penalties = np.zeros(1, dtype=np.float32)
+    bucket = {"ids": ["q-example"], "slices": [(0, 1)], "features": features,
+              "observed": observed, "penalties": penalties}
+    monkeypatch.setattr(qipedc_live, "_active_index", lambda: {"id_set": {"q-example"}, "buckets": {2: bucket}})
+    monkeypatch.setattr(qipedc_live, "_variants", lambda *args: (features, observed, penalties))
+    monkeypatch.setattr(qipedc_live, "_index_feature_view", lambda recording, index: recording)
+    distances = {"none": 0.47, "full": 0.87, "open": 0.46}
+    monkeypatch.setattr(qipedc_live, "_variant_distances", lambda *args, phase_mode: np.array([distances[phase_mode]]))
+
+    complete = np.full((20, 75, 3), 0.5, dtype=np.float32)
+    complete[:, 11, 0] = 0.65
+    occluded = complete.copy()
+    occluded[7:, 33:54] = 0
+    assert not qipedc_live.corroborate_sstcn_entry(complete, 1, "q-example")
+    assert not qipedc_live.corroborate_sstcn_entry(occluded, 1, "q-example", completed=True)
+    assert qipedc_live.corroborate_sstcn_entry(complete, 1, "q-example", completed=True)
+    distances["open"] = 0.51
+    assert not qipedc_live.corroborate_sstcn_entry(complete, 1, "q-example", completed=True)
+
+
+def test_completed_weak_shape_match_lets_sstcn_compare_full_window(monkeypatch):
+    monkeypatch.setattr(qipedc_practice, "analyze_live_words", lambda *args, **kwargs: {
+        "motion_detected": True, "status": "motion_detected",
+    })
+    monkeypatch.setattr(qipedc_live, "match_live_words", lambda *args, **kwargs: {
+        "motion_detected": True, "status": "word_matched", "entry_id": "q-chay",
+        "match_method": "hand_shape", "similarity": 0.68,
+    })
+    monkeypatch.setattr(qipedc_live, "corroborate_sstcn_entry", lambda *args: True)
+
+    def predict(sequence_data, timestamps, **kwargs):
+        assert len(sequence_data) == len(timestamps) == 36
+        return {"success": True, "sign": "Đi", "label": "Đi", "index": 67,
+                "entry_id": "q-di", "confidence": 0.95}
+
+    monkeypatch.setattr(recognizer, "predict_sequence", predict)
+    response = TestClient(app).post("/api/recognize_sequence", json={
+        "mode": "words", "live_words": True, "gesture_complete": True,
+        "sequence": np.ones((36, 75, 3)).tolist(),
+        "timestamps": [50 * index for index in range(36)],
+    })
+    assert response.json()["data"]["entry_id"] == "q-di"
+
+
 def test_unilateral_phase_match_gates_borderline_rare_tier_winners(monkeypatch):
     frames = qipedc_live.FRAMES
     zero_rec = (
@@ -1063,3 +1110,126 @@ def test_practice_ignores_passive_hip_hand_in_one_hand_studio_reference(tmp_path
     res = qipedc_practice.compare_recording("D0134", webcam, aspect_ratio=1.0)
     assert res["reason"] is None
     assert res["matched"] is True and res["similarity"] >= 0.90
+
+
+def test_active_motion_trims_preserves_two_phase_bilateral_sign():
+    # Two-phase bilateral sign separated by a 6-frame hold: phase 1 (frames 0..10), hold (11..16), phase 2 (17..35)
+    total = 38
+    feats = np.zeros((total, 2, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    obs = np.ones((total, 2), dtype=bool)
+    feats[:11, 0, 0] = np.linspace(0.0, 0.45, 11)
+    feats[11:17, 0, 0] = 0.45
+    feats[17:36, 0, 0] = np.linspace(0.45, 0.05, 19)
+    feats[36:, 0, 0] = 0.05
+    trims = qipedc_live._active_motion_trims(feats, obs)
+    # Must NEVER chop off the second phase (end_cut >= 15)
+    for start, end_cut in trims:
+        assert total - start - end_cut >= 17, f"Two-phase bilateral sign chopped by trim {(start, end_cut)}"
+
+
+def test_unilateral_phase_rejects_eye_level_template_on_chest_only_query(monkeypatch):
+    frames = qipedc_live.FRAMES
+    chest_f = np.zeros((3, frames, 1, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    chest_f[..., 3] = 0.25 * qipedc_live.FINGERTIP_WEIGHT
+    eye_f = np.zeros((3, frames, 1, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    eye_f[..., 3] = -0.15 * qipedc_live.FINGERTIP_WEIGHT
+    seen = np.ones((3, frames, 1), dtype=bool)
+    pen = np.zeros(3, dtype=np.float32)
+
+    chest_q = (chest_f, seen, pen)
+    refs = {"eye-sign": (eye_f, seen, pen), "rival": (chest_f, seen, pen)}
+    monkeypatch.setattr(qipedc_live, "_indexed_references", lambda *a, **kw: [])
+    monkeypatch.setattr(qipedc_live, "_trim_reference_boundaries", lambda *a, **kw: None)
+    monkeypatch.setattr(qipedc_live, "_default_priority_ids", lambda: frozenset({"eye-sign", "rival"}))
+    monkeypatch.setattr(
+        qipedc_live,
+        "_score_templates",
+        lambda *a, **kw: {
+            "eye-sign": np.array([0.24, 0.24, 0.24], dtype=np.float32),
+            "rival": np.array([0.36, 0.36, 0.36], dtype=np.float32),
+        },
+    )
+    trace = {}
+    res = qipedc_live._unilateral_phase_match(
+        chest_q, None, None, [(0.25, "rival"), (0.28, "eye-sign")], refs, trace
+    )
+    assert res is None
+    assert "rejected_vertical_zone" in trace["unilateral_phases"]
+
+
+def test_bilateral_height_aligned_recovers_close_up_webcam_may_gio():
+    from backend.training.build_qipedc_live_index import _existing_npy
+
+    clip = np.load(_existing_npy("W02196"), allow_pickle=False).copy()
+    # Shift both hands upward by ~0.38 shoulder widths to simulate close-up desk webcam framing
+    sh_w = float(np.median(np.linalg.norm(clip[:, 11, :2] - clip[:, 12, :2], axis=1)))
+    for h_sl in (slice(33, 54), slice(54, 75)):
+        nz = np.any(clip[:, h_sl, :2] != 0, axis=-1)
+        clip[:, h_sl, 1] = np.where(nz, clip[:, h_sl, 1] - 0.36 * sh_w, 0.0)
+    res = qipedc_live.match_live_words(clip, 1.0, [], vocab_scope="all", completed=True)
+    assert res is not None and res.get("entry_id") == "q-may-gio", f"Expected q-may-gio, got {res}"
+    assert res.get("requires_user_confirmation") is not True
+
+    # Also verify when the passive hand stays stationary on the desk edge during phase 2 (browser behavior)
+    sticky = clip.copy()
+    hl = np.any(sticky[:, 33:54, :2] != 0, axis=(1, 2))
+    if hl.any():
+        last_l = int(np.flatnonzero(hl)[-1])
+        if last_l < len(sticky) - 6:
+            sticky[last_l + 1:, 33:54, :] = sticky[last_l, 33:54, :]
+    res_sticky = qipedc_live.match_live_words(sticky, 1.0, [], vocab_scope="all", completed=True)
+    assert res_sticky is not None and res_sticky.get("entry_id") == "q-may-gio", f"Sticky-hand failed: {res_sticky}"
+
+
+def test_3d_finger_extension_is_stable_when_hand_points_toward_camera():
+    """Fingers pointing straight along -Z should match upright 3D extension without 2D palm collapse."""
+    u = 6
+    mouth = np.zeros((u, 2), dtype=np.float32)
+    obs = np.ones((u, 1), dtype=bool)
+
+    upright = np.zeros((u, 1, 21, 3), dtype=np.float32)
+    # Upright palm along -Y (0 -> 9 = 0.20) with cupped fingers (PIP at 0.30, TIP at 0.34 => ext ~ 0.20)
+    upright[:, 0, 5] = [-0.05, -0.18, 0.0]
+    upright[:, 0, 9] = [0.0, -0.20, 0.0]
+    upright[:, 0, 17] = [0.05, -0.18, 0.0]
+    for mi, pi, ti, x in ((5, 6, 8, -0.04), (9, 10, 12, 0.0), (13, 14, 16, 0.03), (17, 18, 20, 0.06)):
+        upright[:, 0, pi] = [x, -0.30, 0.0]
+        upright[:, 0, ti] = [x, -0.34, 0.0]
+
+    # Rotate the exact same hand 80 deg forward toward camera (-Z) so 2D palm_size collapses!
+    theta = np.deg2rad(80.0)
+    c, s = np.cos(theta), np.sin(theta)
+    foreshortened = upright.copy()
+    y0, z0 = upright[..., 1].copy(), upright[..., 2].copy()
+    foreshortened[..., 1] = c * y0 - s * z0
+    foreshortened[..., 2] = s * y0 + c * z0
+
+    f_up = qipedc_live._compute_hand_features(upright, mouth, obs)
+    f_fs = qipedc_live._compute_hand_features(foreshortened, mouth, obs)
+    # Dims 22..25 are the 4 finger extensions; they must remain invariant under 3D camera-axis tilt.
+    assert np.allclose(f_up[:, 0, 22:26], f_fs[:, 0, 22:26], atol=0.03)
+
+
+def test_active_motion_trims_preserves_phase1_of_two_phase_unilateral_and_paired_bilateral():
+    # Unilateral 2-phase sign (30f): Phase 1 burst (f0..9), brief pause (f10..15), stronger Phase 2 burst (f16..27)
+    total = 30
+    feats = np.zeros((total, 1, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    feats[:10, 0, 1] = np.linspace(0.30, 0.05, 10)
+    feats[10:16, 0, 1] = 0.05
+    feats[16:28, 0, 1] = np.linspace(0.05, 0.45, 12)
+    feats[28:, 0, 1] = 0.45
+    obs = np.ones((total, 1), dtype=bool)
+    for start, end_cut in qipedc_live._active_motion_trims(feats, obs):
+        assert start <= 4, f"Strong Phase 1 amputated by trim {(start, end_cut)}"
+
+    # Bilateral 2h->1h sign (40f): paired wrist-tap in f0..14, single-hand flick in f20..36
+    b_total = 40
+    b_feats = np.zeros((b_total, 2, qipedc_live.FEATURE_DIM), dtype=np.float32)
+    b_obs = np.zeros((b_total, 2), dtype=bool)
+    b_obs[:, 0] = True
+    b_obs[:15, 1] = True
+    b_feats[:15, 0, 0] = np.linspace(-0.20, 0.0, 15)
+    b_feats[20:37, 0, 1] = np.linspace(0.10, -0.35, 17)
+    for start, end_cut in qipedc_live._active_motion_trims(b_feats, b_obs):
+        kept_paired = int(b_obs[start:b_total - end_cut].all(axis=1).sum())
+        assert kept_paired >= 8, f"Bilateral paired phase amputated by trim {(start, end_cut)} (kept={kept_paired})"

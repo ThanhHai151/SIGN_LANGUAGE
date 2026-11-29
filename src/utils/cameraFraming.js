@@ -17,6 +17,23 @@ function isFinitePoint(pt) {
   return Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y) && !(pt.x === 0 && pt.y === 0));
 }
 
+// A wrist can remain in the signing area when the hand detector loses its fingers
+// behind the other hand. Keep that distinction when dividing the word sequence.
+export function isSigningHandOccluded(pose, leftHand, rightHand) {
+  if (Boolean(leftHand) === Boolean(rightHand)) return false;
+  const missingWrist = pose?.[leftHand ? 16 : 15];
+  const visibleWrist = (leftHand || rightHand)[0];
+  const leftShoulder = pose?.[11];
+  const rightShoulder = pose?.[12];
+  if (![missingWrist, visibleWrist, leftShoulder, rightShoulder].every(isFinitePoint)) return false;
+  const shoulderWidth = Math.max(0.08, Math.hypot(
+    leftShoulder.x - rightShoulder.x, leftShoulder.y - rightShoulder.y,
+  ));
+  const shoulderY = (leftShoulder.y + rightShoulder.y) / 2;
+  return missingWrist.y <= shoulderY + 1.10 * shoulderWidth &&
+    Math.hypot(missingWrist.x - visibleWrist.x, missingWrist.y - visibleWrist.y) <= 1.35 * shoulderWidth;
+}
+
 function findHandEdgeClip(hand) {
   if (!hand || hand.length < 21) return null;
   for (let k = 0; k < HAND_CHECK_INDICES.length; k++) {
@@ -178,17 +195,8 @@ export class AdaptivePerfController {
     }
   }
 
-  nextFramePlan({ detailed = false } = {}) {
+  nextFramePlan() {
     this.frameCounter += 1;
-    if (detailed) {
-      return {
-        tier: 'detailed',
-        targetMaxDim: 640,
-        poseStride: 1,
-        runPose: true,
-        minIntervalMs: 26,
-      };
-    }
     if (this.tier === 'eco') {
       return {
         tier: 'eco',
@@ -201,7 +209,7 @@ export class AdaptivePerfController {
     if (this.tier === 'balanced') {
       return {
         tier: 'balanced',
-        targetMaxDim: 448,
+        targetMaxDim: 480,
         poseStride: 2,
         runPose: this.frameCounter % 2 === 1,
         minIntervalMs: 26,
@@ -209,7 +217,7 @@ export class AdaptivePerfController {
     }
     return {
       tier: 'high',
-      targetMaxDim: 480,
+      targetMaxDim: 512,
       poseStride: 1,
       runPose: true,
       minIntervalMs: 22,

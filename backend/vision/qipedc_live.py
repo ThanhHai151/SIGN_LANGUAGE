@@ -34,7 +34,7 @@ COARSE_BINS = 6
 FEATURE_DIM = 28
 LEGACY_FEATURE_DIM = 14
 STAGE1_TOP_K = 24
-DTW_REFERENCE_BATCH_SIZE = 6
+DTW_REFERENCE_BATCH_SIZE = 16
 MAX_DISTANCE = 0.36
 MAX_RARE_DISTANCE = 0.275
 MIN_SEPARATION = 0.045
@@ -80,9 +80,17 @@ FINGERTIP_WEIGHT = 0.54
 CONTOUR_WEIGHT = 0.56
 VELOCITY_WEIGHT = 0.96
 PALM_ORIENT_WEIGHT = 0.36
+PALM_NORMAL_Z_SCALE = 0.78
+PALM_ORIENT_WEIGHTS = PALM_ORIENT_WEIGHT * np.array(
+    [1.0, 1.0, 1.0, 1.0, 1.0, PALM_NORMAL_Z_SCALE],
+    dtype=np.float32,
+)
 PALM_LOCAL_WEIGHT = 0.12
 TIP_SHAPE_WEIGHT = PALM_ORIENT_WEIGHT  # alias for compatibility
 FINGER_STATE_WEIGHT = 0.24
+MAX_BATCH_TEMPLATES = 96
+BILATERAL_HEIGHT_ALIGN_MAX_SHIFT = 0.45
+BILATERAL_HEIGHT_ALIGN_PENALTY = 0.10
 
 HAND_SHAPE_WEIGHTS = 0.78 * np.array(
     [
@@ -309,14 +317,13 @@ def _compute_hand_features(hands_u, mouth_u, obs_u, y_torso_scale=1.0, bilateral
     )
 
     # Mirror- and rotation-invariant 5-finger extension + 3D thumb abduction & spread ratios
+    # Use foreshortening-safe 3D wrist distances (identical to 2D when z=0, never explodes when
+    # the hand points toward the camera so 2D palm_size collapses).
     finger_exts = []
     for ti, pi in ((8, 6), (12, 10), (16, 14), (20, 18)):
-        d_tip2 = np.linalg.norm(hands_u[:, :, ti, :2] - wrist_xy, axis=-1) / palm_size
-        d_pip2 = np.linalg.norm(hands_u[:, :, pi, :2] - wrist_xy, axis=-1) / palm_size
         d_tip3 = np.linalg.norm(hands_u[:, :, ti, :3] - p0, axis=-1) / palm_3d
         d_pip3 = np.linalg.norm(hands_u[:, :, pi, :3] - p0, axis=-1) / palm_3d
-        ext = np.maximum(d_tip2 - d_pip2, 0.85 * (d_tip3 - d_pip3))
-        finger_exts.append(np.clip(ext, -0.60, 0.90))
+        finger_exts.append(np.clip(d_tip3 - d_pip3, -0.60, 0.90))
 
     # Pure 3D thumb abduction/openness combining P4-to-index-PIP separation and palm-local abduction direction
     d_t4_p6 = np.linalg.norm(hands_u[:, :, 4, :3] - hands_u[:, :, 6, :3], axis=-1) / palm_3d
@@ -347,7 +354,7 @@ def _compute_hand_features(hands_u, mouth_u, obs_u, y_torso_scale=1.0, bilateral
             FINGERTIP_WEIGHT * tip_mean_rel,
             CONTOUR_WEIGHT * np.concatenate((w_contour, t_contour), axis=-1),
             VELOCITY_WEIGHT * vel_wt,
-            PALM_ORIENT_WEIGHT * palm_orient_6,
+            PALM_ORIENT_WEIGHTS * palm_orient_6,
             PALM_LOCAL_WEIGHT * palm_local_4,
             FINGER_STATE_WEIGHT * finger_state_6,
         ),
@@ -356,8 +363,8 @@ def _compute_hand_features(hands_u, mouth_u, obs_u, y_torso_scale=1.0, bilateral
     return np.where(obs_u[..., None], feats, 0.0).astype(np.float32)
 
 
-def _find_studio_transit_trim(w_y):
-    """Detect monotonic hip/waist raise prefix and drop suffix on studio references (capped at 28% per end)."""
+def _find_studio_transit_trim(w_y, ev_y=None):
+    """Detect monotonic hip/waist raise prefix and drop suffix on studio references (capped at 34% per end)."""
     n = len(w_y)
     if n < 10:
         return 0, 0
@@ -365,15 +372,28 @@ def _find_studio_transit_trim(w_y):
     if len(finite) < 6:
         return 0, 0
     w_med = float(np.median(finite))
+    w_min = float(finite.min())
     below_sign_thr = max(0.18, w_med + 0.10)
-    max_cut = max(1, int(round(0.28 * n)))
+    max_cut = max(1, int(round(0.34 * n)))
+    ev_finite = ev_y[np.isfinite(ev_y)] if ev_y is not None else np.array([], dtype=np.float32)
+    allow_downward_trim = bool(len(ev_finite) >= 6 and float(np.median(ev_finite)) < 0.45)
     s = 0
     while s < max_cut and n - s > 8 and np.isfinite(w_y[s]) and np.isfinite(w_y[s + 1]):
         dy = float(w_y[s + 1] - w_y[s])
+        downward_raise = bool(
+            allow_downward_trim and ev_y is not None
+            and np.isfinite(ev_y[s]) and np.isfinite(ev_y[s + 1])
+            and (
+                (ev_y[s] > 0.65 and w_y[s] > 0.25 and ev_y[s + 1] < ev_y[s] - 0.04)
+                or (s > 0 and ev_y[s] > 0.55 and (dy <= -0.02 or ev_y[s + 1] < ev_y[s] - 0.06))
+            )
+        )
         if (
             (w_y[s] > 0.38 and dy <= -0.035)
             or (s > 0 and w_y[s] > 0.22 and dy <= -0.06)
+            or (s > 0 and w_y[s] > w_min + 0.10 and dy <= -0.05)
             or (w_y[s] > below_sign_thr and dy <= -0.075)
+            or downward_raise
         ):
             s += 1
         else:
@@ -381,10 +401,20 @@ def _find_studio_transit_trim(w_y):
     e = n
     while (n - e) < max_cut and e - s > 8 and np.isfinite(w_y[e - 1]) and np.isfinite(w_y[e - 2]):
         dy = float(w_y[e - 1] - w_y[e - 2])
+        downward_drop = bool(
+            allow_downward_trim and ev_y is not None
+            and np.isfinite(ev_y[e - 1]) and np.isfinite(ev_y[e - 2])
+            and (
+                (ev_y[e - 1] > 0.65 and w_y[e - 1] > 0.25 and ev_y[e - 1] > ev_y[e - 2] + 0.04)
+                or (e < n and ev_y[e - 1] > 0.55 and (dy >= 0.02 or ev_y[e - 1] > ev_y[e - 2] + 0.06))
+            )
+        )
         if (
             (w_y[e - 1] > 0.38 and dy >= 0.035)
             or (e < n and w_y[e - 1] > 0.22 and dy >= 0.06)
+            or (e < n and w_y[e - 1] > w_min + 0.10 and dy >= 0.05)
             or (w_y[e - 1] > below_sign_thr and dy >= 0.075)
+            or downward_drop
         ):
             e -= 1
         else:
@@ -521,7 +551,47 @@ def _variants(raw, aspect_ratio, *, reference=False, trace=None, compact_referen
     usable = slice(tracked[0], tracked[-1] + 1) if bilateral else tracked
     hands_u = hands_act[usable].copy()
     mouth_u = mouth[usable].copy()
-    obs_u = observed[usable]
+    obs_u = observed[usable].copy()
+
+    # On close-up desk webcams, the passive hand in a 2-hand->1-hand sign (e.g. wrist tap then
+    # single-hand flick) often rests motionless at the desk edge instead of dropping out of frame.
+    # Mask that trailing low stationary tail when the opposite hand continues active signing higher up.
+    if bilateral and not reference and len(hands_u) >= 14:
+        for side in (0, 1):
+            other = 1 - side
+            other_idx = np.flatnonzero(obs_u[:, other])
+            if len(other_idx) < 8:
+                continue
+            end_i = int(other_idx[-1])
+            # Skip up to 6 trailing lowering frames of the active hand before scanning backward
+            # for a motionless desk-resting passive hand during the elevated signing stroke.
+            while end_i > 10 and int(other_idx[-1]) - end_i < 6:
+                if obs_u[end_i, side] and obs_u[end_i, other] and (float(hands_u[end_i, side, 0, 1]) - float(hands_u[end_i, other, 0, 1])) >= 0.24:
+                    break
+                end_i -= 1
+            tail_k = 0
+            for t_i in range(end_i, 5, -1):
+                if not (obs_u[t_i, side] and obs_u[t_i, other]):
+                    break
+                w_low = float(hands_u[t_i, side, 0, 1])
+                w_high = float(hands_u[t_i, other, 0, 1])
+                disp = float(np.linalg.norm(hands_u[t_i, side, 0, :2] - hands_u[t_i - 1, side, 0, :2])) if obs_u[t_i - 1, side] else 0.0
+                if w_low >= 0.22 and (w_low - w_high) >= 0.24 and disp <= 0.055:
+                    tail_k += 1
+                else:
+                    break
+            mask_start = end_i - tail_k + 1
+            if tail_k >= 6 and int(obs_u[:mask_start].all(axis=1).sum()) >= 6:
+                tail_disps = np.linalg.norm(np.diff(hands_u[mask_start:end_i + 1, side, 0, :2], axis=0), axis=-1)
+                tail_gap = hands_u[mask_start:end_i + 1, side, 0, 1] - hands_u[mask_start:end_i + 1, other, 0, 1]
+                active_tail = hands_u[mask_start:end_i + 1, other, [0, 8, 12], :2]
+                if (
+                    float(np.median(tail_gap)) >= 0.35
+                    and float(np.median(tail_disps)) <= 0.030
+                    and float(np.ptp(active_tail, axis=0).max()) >= 0.14
+                ):
+                    obs_u[mask_start:, side] = False
+                    break
 
     if not bilateral and active[0]:
         hands_u[..., 0] *= -1.0
@@ -539,7 +609,13 @@ def _variants(raw, aspect_ratio, *, reference=False, trace=None, compact_referen
         # Offer a clean hip/waist transit-trimmed core variant at zero penalty so studio raise/drop
         # frames never distort chest-level laptop webcam queries.
         w_y_u = np.where(obs_u, hands_u[:, :, 0, 1], np.inf).min(axis=1)
-        st_t, en_t = _find_studio_transit_trim(w_y_u)
+        obs_count_u = obs_u.sum(axis=1)
+        ev_y_u = np.where(
+            obs_count_u > 0,
+            (features[:, :, 13] / PALM_ORIENT_WEIGHT * obs_u).sum(axis=1) / np.maximum(1, obs_count_u),
+            np.nan,
+        )
+        st_t, en_t = _find_studio_transit_trim(w_y_u, ev_y=ev_y_u)
         if (st_t > 0 or en_t > 0) and (st_t, en_t) not in trims and len(features) - st_t - en_t >= 6:
             trims.append((st_t, en_t))
             penalty_list.append(0.0)
@@ -619,6 +695,16 @@ def _active_motion_trims(features, observed, min_frames=8):
             start = max(0, start - need // 2)
             end = min(total, start + min_frames)
             start = max(0, end - min_frames)
+        # Preserve bilateral paired phases: never amputate >=50% of paired frames or drop a hand.
+        if features.shape[1] == 2:
+            full_paired = int(observed.all(axis=1).sum())
+            kept_paired = int(observed[start:end].all(axis=1).sum())
+            if full_paired >= 6 and kept_paired < max(4, int(round(0.50 * full_paired))):
+                return None
+            full_h = observed.sum(axis=0)
+            kept_h = observed[start:end].sum(axis=0)
+            if any(full_h[h] >= 4 and kept_h[h] < 4 for h in (0, 1)):
+                return None
         end_cut = total - end
         if start + end_cut >= max(3, total // 8):
             return (start, end_cut)
@@ -642,12 +728,27 @@ def _active_motion_trims(features, observed, min_frames=8):
                     best_energy = energy
                     best_seg = (st_i, en_i)
         if best_seg is not None:
+            # Never chop off a real first or second movement phase (e.g. mouth-touch -> chest extension
+            # or two-phase bilateral signs) when substantial motion energy precedes or follows best_seg.
+            leading_energy = float(speed[active[0]:best_seg[0]].sum()) if best_seg[0] > active[0] else 0.0
+            trailing_energy = float(speed[best_seg[1] + 1:active[-1] + 1].sum()) if active[-1] > best_seg[1] else 0.0
+            min_sub_len = max(min_frames, int(round(0.50 * total))) if features.shape[1] == 2 else min_frames
             sub_trim = _pack_bounds(*best_seg)
-            if sub_trim is not None and sub_trim not in out:
+            if (
+                sub_trim is not None
+                and sub_trim not in out
+                and (total >= 38 or leading_energy < 0.25 * best_energy)
+                and trailing_energy < 0.25 * best_energy
+                and (total - sub_trim[0] - sub_trim[1]) >= min_sub_len
+            ):
                 out.append(sub_trim)
-        # Also include the latest contiguous active burst (e.g., after transitioning from a previous sign)
+        # Include the latest contiguous active burst only when the window is long or prior motion was weak,
+        # never amputating a strong first phase of a 2-phase sign (e.g., mouth-touch -> chest extension).
         last_st, last_en = seg_starts[-1], seg_ends[-1]
-        if last_en - last_st + 3 >= 6:
+        min_tail_len = max(min_frames, int(round(0.45 * total))) if features.shape[1] == 2 else 6
+        prior_energy = float(speed[active[0]:last_st].sum()) if last_st > active[0] else 0.0
+        tail_energy = float(speed[last_st:last_en + 1].sum())
+        if last_en - last_st + 3 >= min_tail_len and (total >= 38 or prior_energy < 0.35 * max(tail_energy, 1e-6)):
             tail_trim = _pack_bounds(last_st, last_en)
             if tail_trim is not None and tail_trim not in out:
                 out.append(tail_trim)
@@ -668,17 +769,29 @@ def prepare_live_reference(video_id):
 
 
 def _signing_path(features, observed):
-    paths = []
-    for variant, mask in zip(features, observed):
-        tips = variant[mask[:, 0], 0, 2:4] / FINGERTIP_WEIGHT
-        if len(tips):
-            start = np.median(tips[:5], axis=0)
-            end = np.median(tips[-5:], axis=0)
-            low, high = np.percentile(tips, [10, 90], axis=0)
-            paths.append(np.concatenate((start, end, end - start, high - low)))
-        else:
-            paths.append(np.zeros(8))
-    return np.asarray(paths, dtype=np.float32)
+    n = len(features)
+    if n == 0:
+        return np.zeros((0, 8), dtype=np.float32)
+    mask0 = observed[:, :, 0]
+    full_mask = mask0.all(axis=1)
+    paths = np.zeros((n, 8), dtype=np.float32)
+    inv_w = np.float32(1.0 / FINGERTIP_WEIGHT)
+    if full_mask.any():
+        # Fast vectorized batch path for fully-observed 24-frame variants (~98% of calls)
+        tips_full = features[full_mask, :, 0, 2:4] * inv_w
+        start = np.median(tips_full[:, :5, :], axis=1)
+        end = np.median(tips_full[:, -5:, :], axis=1)
+        low, high = np.percentile(tips_full, [10, 90], axis=1)
+        paths[full_mask] = np.concatenate((start, end, end - start, high - low), axis=-1)
+    if not full_mask.all():
+        for idx in np.flatnonzero(~full_mask):
+            tips = features[idx, mask0[idx], 0, 2:4] * inv_w
+            if len(tips):
+                start = np.median(tips[:5], axis=0)
+                end = np.median(tips[-5:], axis=0)
+                low, high = np.percentile(tips, [10, 90], axis=0)
+                paths[idx] = np.concatenate((start, end, end - start, high - low))
+    return paths
 
 
 def _bilateral_spacing_profile(features, observed):
@@ -686,11 +799,16 @@ def _bilateral_spacing_profile(features, observed):
     tip_xy = features[..., 2:4] / (FINGERTIP_WEIGHT * HAND_SHAPE_WEIGHTS[2:4])
     gap = np.linalg.norm(tip_xy[:, :, 0] - tip_xy[:, :, 1], axis=-1)
     paired = observed.all(axis=2)
+    paired_counts = paired.sum(axis=1)
+    ok = paired_counts >= 8
     profile = np.zeros((len(features), 3), dtype=np.float32)
-    for index, mask in enumerate(paired):
-        if mask.sum() >= 8:
-            profile[index] = np.percentile(gap[index, mask], [20, 50, 80])
-    return profile, paired.sum(axis=1) >= 8
+    full_mask = paired_counts == paired.shape[1]
+    if full_mask.any():
+        profile[full_mask] = np.percentile(gap[full_mask], [20, 50, 80], axis=1).T
+    partial_idx = np.flatnonzero(ok & ~full_mask)
+    for index in partial_idx:
+        profile[index] = np.percentile(gap[index, paired[index]], [20, 50, 80])
+    return profile, ok
 
 
 def _variant_distances(recording, reference, *, phase_mode="full"):
@@ -714,22 +832,32 @@ def _variant_distances(recording, reference, *, phase_mode="full"):
         path_penalty *= source_ok[:, None] & target_ok[None, :]
     n_sample, sample_frames, hands, feature_count = sample.shape
     n_template, template_frames, _, _ = template.shape
-    source = sample.transpose(2, 0, 1, 3).reshape(hands, -1, feature_count)
-    target = template.transpose(2, 0, 1, 3).reshape(hands, -1, feature_count)
-    source_seen = sample_hands.transpose(2, 0, 1).reshape(hands, -1, 1)
-    target_seen = template_hands.transpose(2, 0, 1).reshape(hands, 1, -1)
-    together = source_seen & target_seen
-    different = source_seen ^ target_seen
-    source_squared = (source * source).sum(axis=2)
-    target_squared = (target * target).sum(axis=2)
-    squared_distances = source_squared[:, :, None] + target_squared[:, None, :] - 2 * (source @ target.transpose(0, 2, 1))
-    delta = np.sqrt(np.maximum(squared_distances, 0))
-    shared = together.sum(axis=0, dtype=np.float32)
-    cost = (np.minimum(delta, 3) * together).sum(axis=0) + HAND_MISMATCH_PENALTY * different.sum(axis=0, dtype=np.float32)
-    cost /= np.maximum(1, shared)
+    n_src = n_sample * sample_frames
+    n_tgt = n_template * template_frames
+    cost = np.zeros((n_src, n_tgt), dtype=np.float32)
+    shared = np.zeros((n_src, n_tgt), dtype=np.float32)
+    for h_idx in range(hands):
+        src_h = np.ascontiguousarray(sample[:, :, h_idx, :].reshape(n_src, feature_count), dtype=np.float32)
+        tgt_h = np.ascontiguousarray(template[:, :, h_idx, :].reshape(n_tgt, feature_count), dtype=np.float32)
+        src_seen = sample_hands[:, :, h_idx].reshape(n_src, 1)
+        tgt_seen = template_hands[:, :, h_idx].reshape(1, n_tgt)
+        together = src_seen & tgt_seen
+        different = src_seen ^ tgt_seen
+        sq = (src_h * src_h).sum(axis=1)[:, None] + (tgt_h * tgt_h).sum(axis=1)[None, :] - 2.0 * (src_h @ tgt_h.T)
+        np.maximum(sq, 0.0, out=sq)
+        np.sqrt(sq, out=sq)
+        np.minimum(sq, 3.0, out=sq)
+        sq *= together
+        cost += sq
+        if HAND_MISMATCH_PENALTY:
+            cost += HAND_MISMATCH_PENALTY * different
+        shared += together
+    cost /= np.maximum(1.0, shared)
     cost += 0.7 * (shared == 0)
-    cost = cost.reshape(n_sample, sample_frames, n_template, template_frames).transpose(0, 2, 1, 3)
-    dp = np.full((FRAMES + 1, FRAMES + 1, len(sample), len(template)), np.inf, dtype=np.float32)
+    cost = np.ascontiguousarray(
+        cost.reshape(n_sample, sample_frames, n_template, template_frames).transpose(1, 3, 0, 2)
+    )
+    dp = np.full((FRAMES + 1, FRAMES + 1, n_sample, n_template), np.inf, dtype=np.float32)
     open_boundary = phase_mode == "open"
     if open_boundary:
         # Bounded open-boundary DTW: allow skipping up to OPEN_DTW_MAX_SKIP unmatched lead-in/lead-out
@@ -742,7 +870,7 @@ def _variant_distances(recording, reference, *, phase_mode="full"):
         dp[0, 0] = 0
         diagonals = WARP_DIAGONALS
     for i, j in diagonals:
-        dt = cost[:, :, i - 1, j - 1].transpose(2, 0, 1)
+        dt = cost[i - 1, j - 1]
         dp[i, j] = np.minimum(dp[i - 1, j - 1] + dt, np.minimum(dp[i - 1, j], dp[i, j - 1])) + dt
     if open_boundary:
         dtw_dist = np.min(
@@ -789,8 +917,19 @@ def _score_templates(recording, references, *, phase_mode="full"):
     hands = recording[0].shape[2]
     usable = [(entry, ref) for entry, ref in references.items() if ref[0].shape[2] == hands]
     scores = {}
-    for offset in range(0, len(usable), DTW_REFERENCE_BATCH_SIZE):
-        batch = usable[offset:offset + DTW_REFERENCE_BATCH_SIZE]
+    idx = 0
+    total = len(usable)
+    while idx < total:
+        batch = []
+        tmpl_count = 0
+        while idx < total and len(batch) < DTW_REFERENCE_BATCH_SIZE:
+            item = usable[idx]
+            item_n = len(item[1][0])
+            if batch and tmpl_count + item_n > MAX_BATCH_TEMPLATES:
+                break
+            batch.append(item)
+            tmpl_count += item_n
+            idx += 1
         ids, templates = zip(*batch)
         combined = tuple(np.concatenate(parts, axis=0) for parts in zip(*templates))
         first_variant = np.cumsum([0, *(len(ref[0]) for ref in templates[:-1])])
@@ -859,7 +998,7 @@ def _bilateral_spacing_match(recording, bucket, allowed_ids, trace):
     ))}
     adapted = {}
     for entry_id, ref in references.items():
-        trimmed = _trim_reference_boundaries(ref)
+        trimmed = _cached_trimmed_reference(bucket, entry_id, ref)
         if trimmed is not None:
             ref = tuple(np.concatenate((base, core)) for base, core in zip(ref, trimmed))
         well_tracked = ref[1].all(axis=2).sum(axis=1) >= 8
@@ -963,7 +1102,7 @@ def _boundary_trajectory_match(frames, aspect_ratio, recording, bucket, allowed_
         feature, seen, penalty = reference
         base = feature * BOUNDARY_MATCH_WEIGHTS, seen, penalty
         base_refs[entry_id] = base
-        trimmed = _trim_reference_boundaries(reference)
+        trimmed = _cached_trimmed_reference(bucket, entry_id, reference)
         if trimmed is None:
             alternatives[entry_id] = base
             continue
@@ -1050,7 +1189,7 @@ def index_feature_schema():
         WRIST_WEIGHT, FINGERTIP_WEIGHT, CONTOUR_WEIGHT, VELOCITY_WEIGHT,
         PALM_ORIENT_WEIGHT, PALM_LOCAL_WEIGHT, FINGER_STATE_WEIGHT,
     )
-    return f"qipedc-geometry-v4/{FRAMES}/{FEATURE_DIM}/" + ",".join(map(str, weights))
+    return f"qipedc-geometry-v5/{FRAMES}/{FEATURE_DIM}/" + ",".join(map(str, weights))
 
 
 @lru_cache(maxsize=8)
@@ -1417,10 +1556,67 @@ def _shape_trajectory_distance(recording, reference):
     return min(distances)
 
 
+def _bilateral_height_aligned_match(
+    frames, recording, bucket, references, ranked, *, allowed_ids, is_rare_tier, max_distance, min_separation, trace=None,
+):
+    """Compensate bounded shared vertical framing offset on top bilateral candidates (e.g. close-up desk webcam)."""
+    if not ranked or ranked[0][0] > 0.85:
+        return None
+    sample, seen, penalties = recording
+    paired_n = int(seen[0].all(axis=1).sum())
+    if paired_n < 8 or int(_tracked_hands(np.asarray(frames)).all(axis=1).sum()) < 5:
+        return None
+
+    candidate_ids = [eid for _, eid in ranked[:8]]
+    pool = {eid: references[eid] for eid in candidate_ids if eid in references and references[eid][0].shape[2] == 2}
+    if bucket is not None and "relative_coarse" in bucket and not is_rare_tier:
+        rel_sample = (_relative_hand_features(sample, seen), seen, penalties)
+        for eid, ref in _indexed_references(rel_sample, bucket, coarse_key="relative_coarse", allowed_ids=allowed_ids):
+            if eid not in pool and ref[0].shape[2] == 2:
+                pool[eid] = ref
+                if len(pool) >= 12:
+                    break
+    if not pool:
+        return None
+
+    sample_height = sample[..., 1].sum(axis=(1, 2)) / np.maximum(1, seen.sum(axis=(1, 2)))
+    max_shift = BILATERAL_HEIGHT_ALIGN_MAX_SHIFT * WRIST_WEIGHT
+    tip_ratio = FINGERTIP_WEIGHT / WRIST_WEIGHT
+    aligned_scores = []
+    for eid, ref in pool.items():
+        ref_f, ref_o, ref_p = ref
+        ref_heights = ref_f[..., 1].sum(axis=(1, 2)) / np.maximum(1, ref_o.sum(axis=(1, 2)))
+        target_height = float(np.median(ref_heights))
+        shift_vec = np.clip(target_height - sample_height, -max_shift, max_shift)
+        raw_dy = np.abs(shift_vec) / WRIST_WEIGHT
+        aligned = sample.copy()
+        shift_mask = shift_vec[:, None, None] * seen
+        aligned[..., 1] += shift_mask
+        aligned[..., 3] += shift_mask * tip_ratio
+        shift_pen = penalties + (BILATERAL_HEIGHT_ALIGN_PENALTY * raw_dy).astype(np.float32)
+        dist = float(_variant_distances((aligned, seen, shift_pen), ref, phase_mode="full").min())
+        aligned_scores.append((dist, eid))
+
+    aligned_scores.sort()
+    best_dist, best_eid = aligned_scores[0]
+    margin = aligned_scores[1][0] - best_dist if len(aligned_scores) > 1 else np.inf
+    if trace is not None:
+        trace["bilateral_height_aligned"] = {
+            "entry_id": best_eid,
+            "distance": round(best_dist, 4),
+            "gap_top1_top2": round(margin, 4) if np.isfinite(margin) else None,
+        }
+    if best_dist <= max_distance and margin >= min_separation:
+        return _match_result(best_dist, best_eid, method="trajectory", bilateral=True), aligned_scores
+    return None
+
+
 def _bilateral_shape_match(frames, aspect_ratio, recording, bucket, references, *, allowed_ids=None, is_rare_tier=False, trace=None):
     """Sign-agnostic inter-hand relative trajectory & shape matcher for 2-hand signs."""
     f, o, p = recording
-    paired = o[0].all(axis=1)
+    paired_per_var = o.all(axis=2)
+    best_var_idx = int(paired_per_var.sum(axis=1).argmax())
+    paired = paired_per_var[best_var_idx]
     paired_n = int(paired.sum())
     sample_tgap, sample_up = _bilateral_tip_gap(f, o)
     clasped_upright = (
@@ -1507,7 +1703,8 @@ def _bilateral_shape_match(frames, aspect_ratio, recording, bucket, references, 
     first = scores[entry_id]
     rivals = [value for key, value in scores.items() if key != entry_id]
     runner_up = np.min(rivals, axis=0) if rivals else np.full_like(first, np.inf)
-    agreed = (first <= max_shape_dist) & (runner_up - first >= separation)
+    agree_limit = max_shape_dist + (0.040 if (len(ranked) > 1 and ranked[1][0] - distance >= 0.085) else 0.0)
+    agreed = (first <= agree_limit) & (runner_up - first >= separation)
     if is_rare_tier and agreed.sum() < 2:
         if shape_trace is not None:
             shape_trace["verdict"] = "rare_shape_uncorroborated"
@@ -1640,13 +1837,22 @@ def _retimed_unilateral_distance(recording, alternatives, entry_id):
     return None
 
 
+def _cached_trimmed_reference(bucket, entry_id, reference):
+    if bucket is None or "features" not in bucket:
+        return _trim_reference_boundaries(reference)
+    cache = bucket.setdefault("_trimmed_cache", {})
+    if entry_id not in cache:
+        cache[entry_id] = _trim_reference_boundaries(reference)
+    return cache[entry_id]
+
+
 def _unilateral_phase_match(recording, bucket, allowed_ids, core_rank, references, trace):
     references = {**references, **dict(_indexed_references(recording, bucket, allowed_ids=allowed_ids))}
     contour = (_unilateral_contour_features(recording[0], recording[1]), *recording[1:])
     references.update(_indexed_references(contour, bucket, coarse_key="contour_coarse", allowed_ids=allowed_ids))
     alternatives = {}
     for entry_id, reference in references.items():
-        trimmed = _trim_reference_boundaries(reference)
+        trimmed = _cached_trimmed_reference(bucket, entry_id, reference)
         alternatives[entry_id] = reference if trimmed is None else tuple(
             np.concatenate((original, adjusted)) for original, adjusted in zip(reference, trimmed)
         )
@@ -1663,9 +1869,13 @@ def _unilateral_phase_match(recording, bucket, allowed_ids, core_rank, reference
         if is_rare_winner else UNILATERAL_PHASE_MAX_DISTANCE
     )
     min_phase_sep = UNILATERAL_PHASE_RARE_MIN_SEPARATION if is_rare_winner else UNILATERAL_PHASE_MIN_SEPARATION
-    min_supported = 3 if is_rare_winner else 2
     core_distance, core_entry = core_rank[0]
     core_margin = core_rank[1][0] - core_distance if len(core_rank) > 1 else np.inf
+    rare_core_corroborates = (
+        decisive_rare_margin
+        and core_entry == entry_id and core_distance <= 0.23 and core_margin >= 0.055
+    )
+    min_supported = (1 if rare_core_corroborates else 3) if is_rare_winner else 2
     core_agrees = (
         not is_rare_winner
         and core_entry == entry_id and core_distance <= 0.19 and core_margin >= 0.045 and margin >= 0.004
@@ -1682,6 +1892,18 @@ def _unilateral_phase_match(recording, bucket, allowed_ids, core_rank, reference
     retimed_distance = None
     if not is_rare_winner and max_phase_dist < distance <= UNILATERAL_RETIMED_MAX_DISTANCE and margin >= 0.022:
         retimed_distance = _retimed_unilateral_distance(recording, alternatives, entry_id)
+    # Dual-matcher corroboration for Tier-1 common words: when both full DTW and signing-path phases
+    # independently rank the same common word #1 with clear margins, accept up to 0.375 phase distance.
+    full_agrees = False
+    if retimed_distance is None and not is_rare_winner and max_phase_dist < distance <= 0.375 and margin >= 0.022:
+        full_scores = sorted(
+            (float(vals.min()), eid)
+            for eid, vals in _score_templates(recording, references, phase_mode="full").items()
+        )
+        full_gap = full_scores[1][0] - full_scores[0][0] if len(full_scores) > 1 else np.inf
+        full_agrees = bool(
+            full_scores and full_scores[0][1] == entry_id and full_scores[0][0] <= 0.405 and full_gap >= 0.038
+        )
     if trace is not None:
         trace["unilateral_phases"] = {
             "distance": round(distance, 4),
@@ -1692,8 +1914,26 @@ def _unilateral_phase_match(recording, bucket, allowed_ids, core_rank, reference
         }
         if retimed_distance is not None:
             trace["unilateral_phases"]["retimed_distance"] = round(retimed_distance, 4)
-    if retimed_distance is None and (distance > max_phase_dist or not (decisive or core_agrees) or not rare_path_ok):
+    if retimed_distance is None and not full_agrees and (distance > max_phase_dist or not (decisive or core_agrees) or not rare_path_ok):
         return None
+    # Generic vertical signing-zone guard: never let a chest-only query match an eye/forehead-level sign
+    # (or vice versa) through Y-attenuated phase retiming.
+    sample_o0 = recording[1][0, :, 0]
+    ref_f_win, ref_o_win, _ = references[entry_id]
+    if sample_o0.any() and ref_o_win[0, :, 0].any():
+        sample_min_tip_y = float((recording[0][0, sample_o0, 0, 3] / FINGERTIP_WEIGHT).min())
+        ref_min_tip_y = float(min(
+            (rf[ro[:, 0], 0, 3] / FINGERTIP_WEIGHT).min()
+            for rf, ro in zip(ref_f_win, ref_o_win) if ro[:, 0].any()
+        ))
+        head_vs_chest = (
+            (ref_min_tip_y < 0.0 and sample_min_tip_y > 0.15 and (sample_min_tip_y - ref_min_tip_y) > 0.32)
+            or (sample_min_tip_y < -0.05 and ref_min_tip_y > 0.25 and (ref_min_tip_y - sample_min_tip_y) > 0.35)
+        )
+        if head_vs_chest:
+            if trace is not None:
+                trace["unilateral_phases"]["rejected_vertical_zone"] = [round(sample_min_tip_y, 2), round(ref_min_tip_y, 2)]
+            return None
     if trace is not None:
         trace.update({
             "verdict": "unilateral_phase_matched",
@@ -1745,9 +1985,13 @@ def _with_unilateral_core(result, frames, aspect_ratio, recording, bucket, allow
         if trace is not None:
             trace["verdict"] = "unilateral_core_corroborated_contour"
         return _match_result(min(distance, 1.0 - float(result["similarity"])), entry_id, method="unilateral_core")
-    is_rare_core = (allowed_ids is None or len(allowed_ids) > 40) and entry_id not in _default_priority_ids()
-    max_core_dist = 0.16 if is_rare_core else MAX_SINGLE_HAND_CORE_DISTANCE
-    min_core_sep = 0.055 if is_rare_core else MIN_SINGLE_HAND_CORE_SEPARATION
+    priority_ids = _default_priority_ids()
+    is_rare_core = (allowed_ids is None or len(allowed_ids) > 40) and entry_id not in priority_ids
+    runner_is_rare = len(ranked) > 1 and ranked[1][1] not in priority_ids
+    decisive_margin_req = 0.040 if (not is_rare_core and runner_is_rare) else 0.055
+    decisive_common_core = (not is_rare_core) and margin >= decisive_margin_req and path_distance <= 0.40
+    max_core_dist = 0.16 if is_rare_core else (0.24 if decisive_common_core else MAX_SINGLE_HAND_CORE_DISTANCE)
+    min_core_sep = 0.055 if is_rare_core else (decisive_margin_req if decisive_common_core else MIN_SINGLE_HAND_CORE_SEPARATION)
     max_core_path = 0.36 if is_rare_core else 0.47
     if (
         distance <= max_core_dist and margin >= min_core_sep
@@ -1802,7 +2046,7 @@ def _with_personal_examples(result, recording, examples, candidate_scores, trace
     return matched
 
 
-def corroborate_sstcn_entry(frames, aspect_ratio, entry_id):
+def corroborate_sstcn_entry(frames, aspect_ratio, entry_id, completed=False):
     """Generic QIPEDC template corroboration for SSTCN predictions without any per-sign hardcoding."""
     if not entry_id:
         return True
@@ -1832,9 +2076,19 @@ def corroborate_sstcn_entry(frames, aspect_ratio, entry_id):
         if sample_min_tip_y - ref_min_tip_y > 0.25:
             return False
 
-    min_dist_none = float(_variant_distances(recording, (ref_f, ref_o, ref_p), phase_mode="none").min())
-    min_dist_full = float(_variant_distances(recording, (ref_f, ref_o, ref_p), phase_mode="full").min())
-    return min_dist_none <= (0.48 if hands == 1 else 0.60) and min_dist_full <= (0.72 if hands == 1 else 0.82)
+    reference = (ref_f, ref_o, ref_p)
+    min_dist_none = float(_variant_distances(recording, reference, phase_mode="none").min())
+    if min_dist_none > (0.48 if hands == 1 else 0.60):
+        return False
+    min_dist_full = float(_variant_distances(recording, reference, phase_mode="full").min())
+    if min_dist_full <= (0.72 if hands == 1 else 0.82):
+        return True
+    # A completed sign with measured hands can agree on its core despite different
+    # camera entry and exit. Use a stricter threshold with bounded reference skips.
+    seen = _tracked_hands(np.asarray(frames))
+    if not completed or int((seen.all(axis=1) if hands == 2 else seen.any(axis=1)).sum()) < 8:
+        return False
+    return float(_variant_distances(recording, reference, phase_mode="open").min()) <= (0.40 if hands == 1 else 0.50)
 
 
 def _effective_unilateral_separation(best_distance):
@@ -1842,6 +2096,8 @@ def _effective_unilateral_separation(best_distance):
         return 0.015
     if best_distance <= 0.24:
         return 0.026
+    if best_distance < 0.30:
+        return 0.026 + (MIN_SEPARATION - 0.026) * ((best_distance - 0.24) / 0.06)
     return MIN_SEPARATION
 
 
@@ -1904,11 +2160,18 @@ def _evaluate_tier(
         max_distance = MAX_RARE_BILATERAL_DISTANCE if is_rare_tier else MAX_BILATERAL_DISTANCE
         if is_rare_tier and gap is not None and gap >= 0.085:
             max_distance = 0.50
-        min_separation = MIN_BILATERAL_SEPARATION if (not ranked or ranked[0][0] > 0.24) else 0.035
+        if not ranked or ranked[0][0] >= 0.38:
+            min_separation = MIN_BILATERAL_SEPARATION
+        elif ranked[0][0] <= 0.24:
+            min_separation = 0.035
+        else:
+            min_separation = 0.035 + (MIN_BILATERAL_SEPARATION - 0.035) * ((ranked[0][0] - 0.24) / 0.14)
     else:
         max_distance = MAX_RARE_DISTANCE if is_rare_tier else MAX_DISTANCE
         if is_rare_tier and gap is not None and gap >= 0.075:
             max_distance = 0.35
+        elif not is_rare_tier and gap is not None and gap >= 0.075:
+            max_distance = 0.39
         min_separation = _effective_unilateral_separation(ranked[0][0]) if ranked else MIN_SEPARATION
     if len(ranked) > 1 and ranked[0][1] in priority_ids and ranked[1][1] not in priority_ids:
         if ranked[0][0] <= (0.40 if bilateral else 0.28):
@@ -1958,6 +2221,30 @@ def _evaluate_tier(
             if trace is not None:
                 trace.update(tier_info)
             return uni_shape, tier_info
+
+    if bilateral and not in_range:
+        height_trace = {} if trace is not None else None
+        aligned_hit = _bilateral_height_aligned_match(
+            frames, recording, bucket, references, ranked,
+            allowed_ids=allowed_set, is_rare_tier=is_rare_tier,
+            max_distance=max_distance, min_separation=min_separation, trace=height_trace,
+        )
+        if height_trace:
+            tier_info.update(height_trace)
+        if aligned_hit is not None:
+            aligned_res, aligned_ranked = aligned_hit
+            tier_info.update({
+                "verdict": "bilateral_height_aligned_matched",
+                "in_range": True,
+                "gap_top1_top2": round(aligned_ranked[1][0] - aligned_ranked[0][0], 4) if len(aligned_ranked) > 1 else None,
+                "top_candidates": [
+                    {"entry_id": eid, "distance": round(dist, 4), "similarity": round(max(0.0, 1.0 - dist), 3)}
+                    for dist, eid in aligned_ranked[:5]
+                ],
+            })
+            if trace is not None:
+                trace.update(tier_info)
+            return aligned_res, tier_info
 
     run_shape = bilateral and (not is_rare_tier or (ranked and ranked[0][0] <= 0.45))
     if run_shape:
@@ -2048,9 +2335,19 @@ def match_live_words(
             elif result and result["status"] == "word_matched" and result["match_method"] == "trajectory" and (
                 paired.sum() < max(BOUNDARY_MIN_PAIRED_FRAMES, BOUNDARY_MIN_PAIRED_COVERAGE * hands_seen.any(axis=1).sum())
             ):
-                result = {**result, "requires_user_confirmation": True}
-                if trace is not None:
-                    trace["confirmation_reason"] = "incomplete_bilateral_tracking"
+                # Asymmetric two-hand-to-one-hand signs (e.g. tap wrist then single-hand flick) naturally
+                # have a lower paired ratio matching their own reference template; only require confirmation
+                # when the matched reference itself is predominantly two-handed throughout.
+                ref_asymmetric = False
+                if completed and bucket is not None and "ids" in bucket and result.get("entry_id") in bucket["ids"]:
+                    ref_pos = bucket["ids"].index(result["entry_id"])
+                    ref_st, ref_en = bucket["slices"][ref_pos]
+                    ref_paired_ratios = bucket["observed"][ref_st:ref_en].all(axis=2).mean(axis=1)
+                    ref_asymmetric = bool(len(ref_paired_ratios) and float(ref_paired_ratios.min()) <= 0.65)
+                if not ref_asymmetric:
+                    result = {**result, "requires_user_confirmation": True}
+                    if trace is not None:
+                        trace["confirmation_reason"] = "incomplete_bilateral_tracking"
         result = _with_personal_examples(result, personal_recording, personal_examples, candidate_scores, trace)
         if result and result["status"] == "word_matched":
             result["hand_count"] = hands
@@ -2088,9 +2385,19 @@ def match_live_words(
     t2_best_dist = float(t2_top["distance"]) if t2_top else np.inf
     t2_best_id = t2_top["entry_id"] if t2_top else None
 
+    priority_ids = _default_priority_ids()
     if res_t2 and res_t2.get("status") == "word_matched":
-        if (not t1_matched or res_t2["entry_id"] == res_t1["entry_id"] or t2_best_dist <= t1_dist - 0.03
-            or (res_t2["match_method"] == "trajectory" and t2_best_id == res_t2["entry_id"] and t2_best_dist < t1_dist)):
+        t2_is_rare = res_t2["entry_id"] not in priority_ids
+        override_margin = 0.055 if (t1_matched and t2_is_rare) else 0.03
+        t2_shape_corroborated = (
+            res_t2.get("match_method") == "hand_shape"
+            and t2_best_id == res_t2["entry_id"]
+            and t2_best_dist <= t1_dist - 0.030
+            and (1.0 - float(res_t2.get("similarity", 0.0))) <= t1_dist - override_margin
+        )
+        if (not t1_matched or res_t2["entry_id"] == res_t1["entry_id"] or t2_best_dist <= t1_dist - override_margin
+            or t2_shape_corroborated
+            or (not t2_is_rare and res_t2["match_method"] == "trajectory" and t2_best_id == res_t2["entry_id"] and t2_best_dist < t1_dist)):
             return finish(res_t2)
     if t1_matched:
         # A close pair in the full vocabulary stays ambiguous even if only one is common.
@@ -2100,7 +2407,8 @@ def match_live_words(
             if trace is not None:
                 trace.update(info_t2)
             return res_t2
-        if t2_best_id and t2_best_id != res_t1["entry_id"] and t2_best_dist <= t1_dist - 0.035:
+        suppress_margin = 0.055 if (t2_best_id and t2_best_id not in priority_ids) else 0.035
+        if t2_best_id and t2_best_id != res_t1["entry_id"] and t2_best_dist <= t1_dist - suppress_margin:
             if res_t2 is not None:
                 return finish(res_t2)
             if trace is not None:
