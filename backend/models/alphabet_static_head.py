@@ -89,7 +89,8 @@ class VSLStaticAlphabetHead(nn.Module):
             }
             
         feat_72 = arr[:72]
-        self.eval()
+        if self.training:
+            self.eval()
         with torch.no_grad():
             inp = torch.from_numpy(feat_72).unsqueeze(0).to(self.net[0].weight)
             logits = self.forward(inp)

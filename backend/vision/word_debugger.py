@@ -221,6 +221,7 @@ class WordDebugger:
     # ------------------------------------------------------------------ state
     def _reset_state(self):
         self.active: bool = False
+        self.owner_session_id: Optional[str] = None
         self.session_prefix: Optional[str] = None
         self.session_id: str = ""
         self.session_dir: str = ""
@@ -244,11 +245,25 @@ class WordDebugger:
         }
         self.checkpoint_mismatch: bool = False
 
+    def _is_owner(self, caller_session_id: Optional[str]) -> bool:
+        if self.owner_session_id is None or caller_session_id is None:
+            return True
+        return str(self.owner_session_id) == str(caller_session_id)
+
     # ---------------------------------------------------------------- session
     def start_session(self, target_class: Optional[int] = None, target_word: Optional[str] = None,
                       trial: int = 1, checkpoint_info: Optional[Dict[str, Any]] = None,
-                      session_prefix: Optional[str] = "A01_1_T01") -> Dict[str, Any]:
+                      session_prefix: Optional[str] = "A01_1_T01",
+                      owner_session_id: Optional[str] = None) -> Dict[str, Any]:
         with self._lock:
+            # Nếu phiên đang hoạt động và thuộc về client session khác -> từ chối ghi đè (TC13)
+            if self.active and self.owner_session_id is not None and owner_session_id is not None:
+                if str(self.owner_session_id) != str(owner_session_id):
+                    return {
+                        "success": False,
+                        "conflict": True,
+                        "message": f"Phiên Word Debug '{self.session_id}' đang hoạt động bởi người dùng khác. Không thể ghi đè."
+                    }
             # Resolve ground truth từ mapping chính thức, không tự đoán
             if target_class is None and target_word:
                 matches = [t["class"] for t in get_word_targets() if t["word"] == target_word]
@@ -271,7 +286,7 @@ class WordDebugger:
             if trial < 1:
                 return {"success": False, "message": "trial phải >= 1"}
 
-            # Phiên cũ còn mở => đóng trước, không ghi lẫn vào phiên mới
+            # Phiên cũ của chính owner này còn mở => đóng trước, không ghi lẫn vào phiên mới
             if self.active:
                 self._end_session_locked(reason="replaced_by_new_session")
 
@@ -286,6 +301,7 @@ class WordDebugger:
 
             self._reset_state()
             self.active = True
+            self.owner_session_id = str(owner_session_id) if owner_session_id is not None else None
             self.session_prefix = session_prefix.strip('_') if session_prefix else None
             self.session_id = session_id
             self.session_dir = os.path.join(DEBUG_BASE_DIR, session_id)
@@ -319,6 +335,7 @@ class WordDebugger:
             self._write_session_json(end_time=None, summary=None)
             self.log_event("SESSION_START", {
                 "start_time": self.start_time,
+                "owner_session_id": self.owner_session_id,
                 "checkpoint": self.checkpoint_info
             })
             print(f"\n[WordDebug] START  target='{word}' (class {target_class}) trial={trial}\n"
@@ -326,10 +343,16 @@ class WordDebugger:
                   f"            -> {self.session_dir}")
             return {"success": True, **self.get_status()}
 
-    def stop_session(self) -> Dict[str, Any]:
+    def stop_session(self, owner_session_id: Optional[str] = None) -> Dict[str, Any]:
         with self._lock:
             if not self.active:
                 return {"success": True, "message": "Không có phiên nào đang chạy", **self.get_status()}
+            if not self._is_owner(owner_session_id):
+                return {
+                    "success": False,
+                    "conflict": True,
+                    "message": f"Không thể dừng phiên Word Debug '{self.session_id}' của người dùng khác."
+                }
             info = self._end_session_locked(reason="user_stop")
             return {"success": True, "message": "Đã kết thúc phiên", **info}
 
@@ -432,6 +455,7 @@ class WordDebugger:
         with self._lock:
             return {
                 "active": self.active,
+                "owner_session_id": self.owner_session_id,
                 "session_id": self.session_id or None,
                 "campaign": self.session_prefix,
                 "target_word": self.target_word,
@@ -511,12 +535,12 @@ class WordDebugger:
             except Exception as e:
                 print(f"[WordDebug Error] write event failed: {e}")
 
-    def log_frontend_event(self, event_type: str, data: Dict[str, Any]) -> bool:
+    def log_frontend_event(self, event_type: str, data: Dict[str, Any], owner_session_id: Optional[str] = None) -> bool:
         """Event do frontend gửi (chỉ whitelist). Trả False nếu bị bỏ qua."""
         if event_type not in FRONTEND_EVENT_TYPES:
             return False
         with self._lock:
-            if not self.active:
+            if not self.active or not self._is_owner(owner_session_id):
                 return False
             if event_type == "SEQUENCE_RESET":
                 self.reset_counter += 1
@@ -528,13 +552,14 @@ class WordDebugger:
     def record_blocked_sequence(self, arr_input: np.ndarray, blocked_reason: str,
                                 debug_meta: Optional[Dict[str, Any]] = None,
                                 checkpoint_info: Optional[Dict[str, Any]] = None,
-                                landmark_stats: Optional[Dict[str, Any]] = None):
+                                landmark_stats: Optional[Dict[str, Any]] = None,
+                                owner_session_id: Optional[str] = None):
         """
         Ghi nhận sự kiện chặn chuỗi không hợp lệ (ví dụ: hands_fallback_pose, holistic_pose_missing,
         both_hands_missing) trước khi đi vào SSTCN ở chế độ 'words'. No-op nếu không có phiên đang chạy.
         """
         with self._lock:
-            if not self.active:
+            if not self.active or not self._is_owner(owner_session_id):
                 return
             try:
                 self.blocked_fallback_counter += 1
@@ -570,10 +595,11 @@ class WordDebugger:
                           pred_term: str, threshold: Optional[float] = None,
                           inference_latency_ms: Optional[float] = None,
                           debug_meta: Optional[Dict[str, Any]] = None,
-                          checkpoint_info: Optional[Dict[str, Any]] = None):
+                          checkpoint_info: Optional[Dict[str, Any]] = None,
+                          owner_session_id: Optional[str] = None):
         """Ghi 1 lần inference của Word Mode. No-op nếu không có phiên đang chạy."""
         with self._lock:
-            if not self.active:
+            if not self.active or not self._is_owner(owner_session_id):
                 return
             try:
                 self.seq_counter += 1

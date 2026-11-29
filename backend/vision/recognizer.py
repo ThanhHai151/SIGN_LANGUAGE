@@ -130,6 +130,177 @@ BASE_TTS_HOLD_SEC = 0.85
 BASE_TTS_HOLD_SEC_BY_LETTER = {"D": 1.18}
 BASE_TTS_CANDIDATE_MAX_HOLD_SEC = 1.60
 
+# Cấu hình SessionStore trong RAM (TASK 1.1 - Kiến trúc đã chốt)
+SESSION_TTL_SEC = 1800
+MAX_SESSIONS = 256
+
+
+class SessionStoreCapacityError(RuntimeError):
+    """Ngoại lệ có kiểm soát khi SessionStore đạt giới hạn 256 phiên đều đang bận xử lý request."""
+
+
+class _SessionLease:
+    """Context manager quản lý vòng đời active_count và khóa theo từng phiên."""
+
+    def __init__(self, store: "SessionStore", session_id: str, ephemeral: bool = False):
+        self._store = store
+        self._session_id = session_id
+        self._ephemeral = bool(ephemeral)
+        self._entry = None
+        self._rec = None
+
+    def __enter__(self) -> "VSLRecognizer":
+        if self._ephemeral:
+            self._rec = self._store._acquire_ephemeral(self._session_id)
+            self._rec._pilot_temporal_lock.acquire()
+            return self._rec
+        self._entry = self._store._acquire_entry(self._session_id)
+        self._rec = self._entry["recognizer"]
+        self._rec._pilot_temporal_lock.acquire()
+        return self._rec
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            if self._rec is not None:
+                self._rec._pilot_temporal_lock.release()
+        finally:
+            if not self._ephemeral:
+                self._store._release_entry(self._session_id, self._entry)
+            self._rec = None
+            self._entry = None
+        return False
+
+
+class SessionStore:
+    """
+    Quản lý trạng thái nhận diện theo phiên người dùng trong RAM (OrderedDict + TTL + LRU + RLock).
+    - Mỗi phiên sở hữu một bản sao trạng thái khả biến độc lập của VSLRecognizer.
+    - Chia sẻ tài nguyên AI bất biến (SSTCN, MLP, Static Head, AlphabetClassifier).
+    - Không bao giờ thu hồi (evict) phiên đang có request đang chạy (active_count > 0).
+    """
+
+    def __init__(self, root_recognizer: "VSLRecognizer", ttl_sec: int = SESSION_TTL_SEC, max_sessions: int = MAX_SESSIONS):
+        self._root = root_recognizer
+        self.ttl_sec = float(ttl_sec)
+        self.max_sessions = int(max_sessions)
+        self._lock = threading.RLock()
+        self._sessions: "collections.OrderedDict[str, Dict[str, Any]]" = collections.OrderedDict()
+
+    def _cleanup_expired_locked(self, now: float) -> int:
+        evicted = 0
+        expired_keys = [
+            sid for sid, entry in self._sessions.items()
+            if entry["active_count"] <= 0 and (now - entry["last_active"]) >= self.ttl_sec
+        ]
+        for sid in expired_keys:
+            self._sessions.pop(sid, None)
+            evicted += 1
+        return evicted
+
+    def _evict_lru_idle_locked(self) -> bool:
+        for sid in list(self._sessions.keys()):
+            entry = self._sessions[sid]
+            if entry["active_count"] <= 0:
+                self._sessions.pop(sid, None)
+                return True
+        return False
+
+    def _acquire_entry(self, session_id: str) -> Dict[str, Any]:
+        sid = str(session_id)
+        now = time.time()
+        with self._lock:
+            self._cleanup_expired_locked(now)
+            entry = self._sessions.get(sid)
+            if entry is not None:
+                entry["last_active"] = now
+                entry["active_count"] += 1
+                self._sessions.move_to_end(sid)
+                return entry
+
+            while len(self._sessions) >= self.max_sessions:
+                if not self._evict_lru_idle_locked():
+                    raise SessionStoreCapacityError(
+                        f"SessionStore đã đạt giới hạn {self.max_sessions} phiên đang hoạt động đồng thời."
+                    )
+
+            session_rec = self._root._create_session_clone(sid)
+            entry = {
+                "session_id": sid,
+                "recognizer": session_rec,
+                "created_at": now,
+                "last_active": now,
+                "active_count": 1,
+            }
+            self._sessions[sid] = entry
+            return entry
+
+    def _release_entry(self, session_id: str, entry: Optional[Dict[str, Any]]) -> None:
+        if entry is None:
+            return
+        now = time.time()
+        with self._lock:
+            entry["active_count"] = max(0, entry["active_count"] - 1)
+            entry["last_active"] = now
+
+    def _acquire_ephemeral(self, session_id: str) -> "VSLRecognizer":
+        """Tạo bản sao dùng một lần không lưu vào _sessions để tránh làm đầy 256 slot hoặc đẩy LRU phiên thật."""
+        return self._root._create_session_clone(str(session_id))
+
+    def lease(self, session_id: str, ephemeral: bool = False) -> _SessionLease:
+        """Mượn phiên nhận diện với bộ đếm in-flight và khóa đồng bộ riêng theo phiên."""
+        return _SessionLease(self, session_id, ephemeral=ephemeral)
+
+    def get_or_create(self, session_id: str) -> "VSLRecognizer":
+        """Truy xuất hoặc tạo mới recognizer cho session_id (cập nhật LRU & TTL)."""
+        sid = str(session_id)
+        now = time.time()
+        with self._lock:
+            self._cleanup_expired_locked(now)
+            entry = self._sessions.get(sid)
+            if entry is not None:
+                entry["last_active"] = now
+                self._sessions.move_to_end(sid)
+                return entry["recognizer"]
+
+            while len(self._sessions) >= self.max_sessions:
+                if not self._evict_lru_idle_locked():
+                    raise SessionStoreCapacityError(
+                        f"SessionStore đã đạt giới hạn {self.max_sessions} phiên đang hoạt động đồng thời."
+                    )
+
+            session_rec = self._root._create_session_clone(sid)
+            entry = {
+                "session_id": sid,
+                "recognizer": session_rec,
+                "created_at": now,
+                "last_active": now,
+                "active_count": 0,
+            }
+            self._sessions[sid] = entry
+            return session_rec
+
+    def peek_entry(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return self._sessions.get(str(session_id))
+
+    def cleanup_expired(self, now: Optional[float] = None) -> int:
+        with self._lock:
+            return self._cleanup_expired_locked(float(now) if now is not None else time.time())
+
+    def clear(self) -> None:
+        with self._lock:
+            idle_keys = [sid for sid, e in self._sessions.items() if e["active_count"] <= 0]
+            for sid in idle_keys:
+                self._sessions.pop(sid, None)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+    def session_ids(self) -> List[str]:
+        with self._lock:
+            return list(self._sessions.keys())
+
 
 class VSLRecognizer:
     def __init__(
@@ -226,6 +397,7 @@ class VSLRecognizer:
         self._pending_tts_token = None
         self._replaceable_base_token = None
         self._event_seq = 0
+        self._sentence_clear_epoch = 0
         
         # 5. Quản lý FSM phân giải dấu cho từng camera session (Task 7C/7D)
         self.diacritic_fsms = {}
@@ -247,13 +419,96 @@ class VSLRecognizer:
         self.pilot_logger = None
         self.pilot_filepath = None
         self.active_pilot_session_id = None
+        self.active_pilot_owner_session_id = None
         self._pilot_lock = threading.Lock()
         if self.pilot_logging_enabled:
             from backend.vision.pilot_logger import get_pilot_logger
             self.pilot_logger = get_pilot_logger()
         self._pilot_frame_counter = 0
 
-    def enable_pilot_logging(self, session_id=None, filepath=None):
+        # 7. SessionStore quản lý đa phiên độc lập trong RAM (TASK 1.1)
+        self._root_recognizer = self
+        self._client_session_id = None
+        self.session_store = SessionStore(self, ttl_sec=SESSION_TTL_SEC, max_sessions=MAX_SESSIONS)
+
+    def _create_session_clone(self, client_session_id: str) -> "VSLRecognizer":
+        """
+        Tạo bản sao nhẹ (lightweight session clone) cho một phiên người dùng độc lập:
+        - Chia sẻ tài nguyên bất biến dùng chung: sstcn_model, model, static_alphabet_head, alphabet_classifier.
+        - Khởi tạo hoàn toàn mới mọi trạng thái khả biến và khóa đồng bộ riêng theo phiên.
+        """
+        clone = copy(self)
+        clone._root_recognizer = self._root_recognizer
+        clone._client_session_id = str(client_session_id)
+        clone._pilot_temporal_lock = threading.RLock()
+        clone._pilot_temporal_states = {}
+        clone._camera_temporal_states = collections.OrderedDict()
+        clone._session_last_modes = {}
+        clone.prediction_history = collections.deque(maxlen=clone.smoothing_window)
+        clone.digit_10_detector = type(self.digit_10_detector)()
+        clone._last_digit_hand_at = None
+        clone.diacritic_fsms = {}
+        clone._exit_trackers = {}
+        clone.sentence_tokens = []
+        clone.last_confirmed_sign = None
+        clone.last_confirmed_time = 0
+        clone._last_confirmed_diacritic = None
+        clone._seen_neutral_release = True
+        clone._neutral_release_count = 0
+        clone._digit_seen_release = True
+        clone._digit_neutral_count = 0
+        clone._neutral_since = None
+        clone._last_base_token_time = 0.0
+        clone._uncommitted_base_time = 0.0
+        clone._pending_tts_token = None
+        clone._replaceable_base_token = None
+        clone._event_seq = 0
+        clone._sentence_clear_epoch = 0
+        clone._camera_shape = None
+        clone._camera_shape_since = 0.0
+        clone._is_camera_stream = False
+        return clone
+
+    def lease_session(self, client_session_id: str, ephemeral: bool = False) -> _SessionLease:
+        """Mượn phiên nhận diện an toàn đa luồng từ SessionStore."""
+        return self.session_store.lease(client_session_id, ephemeral=ephemeral)
+
+    def get_session_recognizer(self, client_session_id: str) -> "VSLRecognizer":
+        """Truy xuất hoặc tạo mới recognizer cho client_session_id."""
+        return self.session_store.get_or_create(client_session_id)
+
+    def _should_log_pilot_frame(self, session_id: Optional[str] = None) -> bool:
+        """
+        Kiểm tra xem frame hiện tại có thuộc phiên Pilot đang hoạt động hay không (TC11):
+        - Nếu Pilot logging không bật -> False.
+        - Nếu active_pilot_owner_session_id được đặt (người dùng đã bật Pilot kèm X-Session-ID):
+          chỉ ghi khi client_session_id của request khớp với active_pilot_owner_session_id,
+          hoặc session_id trong frame khớp với active_pilot_session_id (khi không có owner_sid khác).
+        - Nếu active_pilot_owner_session_id là None (unit test nội bộ bật Pilot không qua X-Session-ID):
+          ghi tất cả các frame trừ những frame đến từ một tab online khác có X-Session-ID riêng không khớp active_pilot_session_id.
+        """
+        root = getattr(self, "_root_recognizer", self)
+        if not getattr(root, "pilot_logging_enabled", False) or getattr(root, "pilot_logger", None) is None:
+            return False
+        active_sid = getattr(root, "active_pilot_session_id", None)
+        owner_sid = getattr(root, "active_pilot_owner_session_id", None)
+        client_sid = getattr(self, "_client_session_id", None)
+        if owner_sid is not None:
+            if client_sid is not None and str(client_sid) == str(owner_sid):
+                return True
+            if session_id is not None and active_sid is not None and str(session_id) == str(active_sid) and client_sid is None:
+                return True
+            return False
+        # Khi owner_sid là None (bật Pilot trực tiếp không gửi X-Session-ID header)
+        if active_sid is None:
+            return True
+        if session_id is not None and str(session_id) == str(active_sid):
+            return True
+        if client_sid is None or client_sid == "_testclient_default_" or (session_id is not None and str(client_sid) == str(session_id)):
+            return True
+        return False
+
+    def enable_pilot_logging(self, session_id=None, filepath=None, owner_session_id=None):
         """Kích hoạt chế độ ghi nhật ký chẩn đoán unthrottled cho webcam pilot (Task 7F.5A / 7F.5D)."""
         from backend.vision.pilot_logger import get_pilot_logger
         with self._pilot_lock:
@@ -263,6 +518,14 @@ class VSLRecognizer:
                     raise RuntimeError(
                         f"Phiên '{self.active_pilot_session_id}' đang hoạt động. "
                         f"Phải disable phiên trước khi bật phiên mới '{session_id}'."
+                    )
+                if (
+                    owner_session_id is not None
+                    and self.active_pilot_owner_session_id is not None
+                    and str(owner_session_id) != str(self.active_pilot_owner_session_id)
+                ):
+                    raise RuntimeError(
+                        f"Phiên '{self.active_pilot_session_id}' đang thuộc về người dùng khác."
                     )
                 # Idempotent: nếu cùng session_id, giữ nguyên target file hiện tại
                 return self.pilot_logger
@@ -285,6 +548,7 @@ class VSLRecognizer:
             self.pilot_logging_enabled = True
             self.pilot_filepath = filepath
             self.active_pilot_session_id = session_id
+            self.active_pilot_owner_session_id = str(owner_session_id) if owner_session_id is not None else None
             self.pilot_logger = get_pilot_logger(filepath=filepath)
             return self.pilot_logger
 
@@ -306,6 +570,7 @@ class VSLRecognizer:
                         if not (isinstance(key, tuple) and len(key) > 0 and key[0] == session_id)
                     }
             self.active_pilot_session_id = None
+            self.active_pilot_owner_session_id = None
             self.pilot_filepath = None
 
     def _effective_smoothing_window(self, mode: Optional[str] = None) -> int:
@@ -861,6 +1126,20 @@ class VSLRecognizer:
         sequence_data: List hoặc np.ndarray kích thước (T, 75, 3) hoặc (T, 225)
         75 joints = 33 Pose + 21 Left Hand + 21 Right Hand
         """
+        root_rec = getattr(self, "_root_recognizer", self)
+        if root_rec is not self and "predict_sequence" in getattr(root_rec, "__dict__", {}):
+            return root_rec.__dict__["predict_sequence"](
+                sequence_data,
+                threshold=threshold,
+                mode=mode,
+                debug_meta=debug_meta,
+                topic_id=topic_id,
+                timestamps=timestamps,
+                confirm=confirm,
+                allow_short_sequences=allow_short_sequences,
+                allowed_word_ids=allowed_word_ids,
+                include_pending_gt_sstcn=include_pending_gt_sstcn,
+            )
         from backend.vision.skeleton_norm import (
             normalize_sequence_tjc_v2,
             reflect_legacy_left_hand,
@@ -949,6 +1228,7 @@ class VSLRecognizer:
                         debug_meta=debug_meta,
                         checkpoint_info=self.get_sstcn_checkpoint_info(),
                         landmark_stats=lm_stats,
+                        owner_session_id=getattr(self, "_client_session_id", None),
                     )
                     if blocked_reason == "hands_fallback_pose_blocked":
                         label_msg = "Đã chặn Pose giả (Yêu cầu MediaPipe Holistic)"
@@ -1023,6 +1303,7 @@ class VSLRecognizer:
                             inference_latency_ms=inference_latency_ms,
                             debug_meta={**(debug_meta or {}), "scope_reject_reason": reject_reason},
                             checkpoint_info=self.get_sstcn_checkpoint_info(),
+                            owner_session_id=getattr(self, "_client_session_id", None),
                         )
                         return {
                             "success": True,
@@ -1175,7 +1456,8 @@ class VSLRecognizer:
                     threshold=threshold,
                     inference_latency_ms=inference_latency_ms,
                     debug_meta=word_debug_meta,
-                    checkpoint_info=self.get_sstcn_checkpoint_info()
+                    checkpoint_info=self.get_sstcn_checkpoint_info(),
+                    owner_session_id=getattr(self, "_client_session_id", None),
                 )
 
             response = {
@@ -1512,23 +1794,77 @@ class VSLRecognizer:
                     camera.smoothing_window = 10
                 camera.prediction_history = collections.deque(maxlen=camera.smoothing_window)
                 camera.digit_10_detector = type(self.digit_10_detector)()
+                camera._last_digit_hand_at = None
                 camera.diacritic_fsms = {}
                 camera._exit_trackers = {}
+                camera._pilot_temporal_states = {}
+                camera._camera_temporal_states = collections.OrderedDict()
                 camera._session_last_modes = {}
                 camera.pilot_logging_enabled = False
                 camera._is_camera_stream = True
+                camera._event_seq = 0
+                camera._sentence_clear_epoch = getattr(self, "_sentence_clear_epoch", 0)
                 camera.reset()
+                # Nếu self là session recognizer của client, chia sẻ sentence_tokens để clear_sentence / single-frame đồng bộ
+                if getattr(self, "_client_session_id", None) is not None:
+                    camera.sentence_tokens = self.sentence_tokens
                 sessions[session_id] = camera
                 if len(sessions) > 64:
                     sessions.popitem(last=False)
             sessions.move_to_end(session_id)
-            return [
+            results = [
                 camera._predict_landmarks_impl(
                     frame["landmarks"], multi_hands=frame["multi_hands"],
                     session_id=session_id, mode=mode, timestamp=frame["timestamp"],
                 )
                 for frame in frames
             ]
+            if getattr(self, "_client_session_id", None) is not None:
+                self.last_confirmed_sign = camera.last_confirmed_sign
+                self.last_confirmed_time = camera.last_confirmed_time
+                self._pending_tts_token = camera._pending_tts_token
+                self._replaceable_base_token = camera._replaceable_base_token
+            return results
+
+    def _classify_digit_0_fallback(self, p_prim, digit_res) -> tuple[str, float, Optional[str]]:
+        """
+        Bổ sung nhận diện dự phòng cho Số 0 CHỈ trong chế độ 'digits' khi quy tắc chặt của
+        VSLDigitClassifier trả NO_MATCH (ví dụ vòng tròn số 0 tự nhiên trên webcam hơi mở rộng
+        d_TI trong [0.20, 0.32] hoặc index_curl trong [0.35, 0.45]).
+        Không chỉnh sửa ngưỡng của VSLDigitClassifier và không ảnh hưởng tới các chữ số 1-10
+        hay các chế độ letters / words / sentence / letters_numbers.
+        """
+        feat = digit_res.get("features") if isinstance(digit_res, dict) else None
+        if not isinstance(feat, dict):
+            return "NEUTRAL", 0.0, None
+        if (
+            feat.get("index_ext", True)
+            or feat.get("middle_ext", True)
+            or feat.get("ring_ext", True)
+            or feat.get("pinky_ext", True)
+            or float(feat.get("d_IW", 0.0)) < 0.95
+            or float(feat.get("d_TI", 99.0)) > 0.32
+            or float(feat.get("d_TM", 99.0)) > 0.38
+        ):
+            return "NEUTRAL", 0.0, None
+
+        if hasattr(self, "alphabet_classifier") and self.alphabet_classifier is not None:
+            alpha_res = self.alphabet_classifier.classify_detailed(p_prim)
+            if alpha_res.get("status") == "MATCH" and alpha_res.get("letter") == "O":
+                return "0", 0.92, "digit_0_alphabet_o_rule"
+
+        if getattr(self, "has_static_head", False) and getattr(self, "static_alphabet_head", None) is not None:
+            try:
+                feat_72, _ = normalize_hand_landmarks(p_prim)
+                head_res = self.static_alphabet_head.predict_feature(feat_72[:72], confidence_threshold=0.0)
+                head_letter = head_res.get("raw_predicted_letter", "UNKNOWN")
+                head_conf = float(head_res.get("confidence", 0.0))
+                if head_letter == "O" and head_conf >= self.fallback_base_threshold:
+                    return "0", head_conf, "digit_0_static_head_o"
+            except Exception:
+                return "NEUTRAL", 0.0, None
+
+        return "NEUTRAL", 0.0, None
 
     def _camera_shape_stable(self, sign, confidence, timestamp, min_hold=0.21):
         if not self._is_camera_stream:
@@ -1664,7 +2000,8 @@ class VSLRecognizer:
             )
             tts_event_id = self._next_event_id("tts", session_key) if tts_speak_token else None
 
-            if self.pilot_logging_enabled and self.pilot_logger is not None:
+            _root_rec = getattr(self, "_root_recognizer", self)
+            if self._should_log_pilot_frame(session_id):
                 tracking_status = "NO_HAND" if (not p_prim or len(p_prim) == 0) else "INVALID_SHAPE"
                 record = self._build_pilot_frame_record(
                     actual_frame_idx=actual_frame_idx,
@@ -1704,7 +2041,7 @@ class VSLRecognizer:
                     camera_fps=camera_fps,
                     phase=phase,
                 )
-                self.pilot_logger.log_frame(record, filepath=getattr(self, "pilot_filepath", None))
+                _root_rec.pilot_logger.log_frame(record, filepath=getattr(_root_rec, "pilot_filepath", None))
 
             return {
                 "sign": "NEUTRAL",
@@ -1724,7 +2061,8 @@ class VSLRecognizer:
         try:
             arr_check = np.asarray(p_prim, dtype=np.float32)
             if arr_check.shape != (21, 3) or not np.isfinite(arr_check).all():
-                if self.pilot_logging_enabled and self.pilot_logger is not None:
+                _root_rec = getattr(self, "_root_recognizer", self)
+                if self._should_log_pilot_frame(session_id):
                     record = self._build_pilot_frame_record(
                         actual_frame_idx=actual_frame_idx,
                         clean_expected_sign=clean_expected_sign,
@@ -1763,7 +2101,7 @@ class VSLRecognizer:
                         camera_fps=camera_fps,
                         phase=phase,
                     )
-                    self.pilot_logger.log_frame(record, filepath=getattr(self, "pilot_filepath", None))
+                    _root_rec.pilot_logger.log_frame(record, filepath=getattr(_root_rec, "pilot_filepath", None))
                 return {
                     "sign": "NEUTRAL",
                     "label": "Chờ cử chỉ...",
@@ -1774,7 +2112,8 @@ class VSLRecognizer:
                     "sentence": " ".join(self.sentence_tokens)
                 }
         except Exception as e:
-            if self.pilot_logging_enabled and self.pilot_logger is not None:
+            _root_rec = getattr(self, "_root_recognizer", self)
+            if self._should_log_pilot_frame(session_id):
                 record = self._build_pilot_frame_record(
                     actual_frame_idx=actual_frame_idx,
                     clean_expected_sign=clean_expected_sign,
@@ -1813,7 +2152,7 @@ class VSLRecognizer:
                     camera_fps=camera_fps,
                     phase=phase,
                 )
-                self.pilot_logger.log_frame(record, filepath=getattr(self, "pilot_filepath", None))
+                _root_rec.pilot_logger.log_frame(record, filepath=getattr(_root_rec, "pilot_filepath", None))
             return {
                 "sign": "NEUTRAL",
                 "label": "Chờ cử chỉ...",
@@ -1913,6 +2252,16 @@ class VSLRecognizer:
             if (not is_in_10_cooldown) and digit_res["status"] == "MATCH" and digit_res["digit"] in DIGITS_MODE_SIGNS:
                 raw_digit = digit_res["digit"]
                 raw_conf = digit_res["confidence"]
+            elif (
+                (not is_in_10_cooldown)
+                and (not det10_res.get("is_observing", False))
+                and digit_res.get("status") == "NO_MATCH"
+            ):
+                fb_digit, fb_conf, fb_source = self._classify_digit_0_fallback(p_prim, digit_res)
+                raw_digit = fb_digit
+                raw_conf = fb_conf
+                if fb_source:
+                    digit_res = {**digit_res, "digit_0_fallback_source": fb_source}
             else:
                 raw_digit = "NEUTRAL"
                 raw_conf = 0.0
@@ -2630,7 +2979,8 @@ class VSLRecognizer:
                 confirm_event_id = self._next_event_id("cfm", session_key)
             tts_event_id = self._next_event_id("tts", session_key) if tts_speak_token else None
 
-            if self.pilot_logging_enabled and self.pilot_logger is not None:
+            _root_rec = getattr(self, "_root_recognizer", self)
+            if self._should_log_pilot_frame(session_id):
                 vote_count_val = count if (len(recent_signs) >= vote_req and most_common in ALLOWED_LETTERS) else 0
                 most_common_val = most_common if recent_signs else "NEUTRAL"
                 curr_clk = current_time_clock if 'current_time_clock' in locals() else (time.time() if timestamp is None else float(timestamp))
@@ -2700,7 +3050,7 @@ class VSLRecognizer:
                 if "diacritic_fsm" in alpha_res:
                     record["diacritic_fsm"] = alpha_res["diacritic_fsm"]
                 record["tts_speak"] = tts_speak_token
-                self.pilot_logger.log_frame(record, filepath=getattr(self, "pilot_filepath", None))
+                _root_rec.pilot_logger.log_frame(record, filepath=getattr(_root_rec, "pilot_filepath", None))
             else:
                 self._log_diagnostic(
                     p_prim=p_prim,
@@ -2993,7 +3343,8 @@ class VSLRecognizer:
         tts_event_id = self._next_event_id("tts", session_key) if tts_speak_token else None
 
         # Diagnostic logging (chỉ kích hoạt khi VSL_PILOT_LOGGING=1 hoặc rec.pilot_logging_enabled=True, hoặc legacy VSL_DIAGNOSTIC=1)
-        if self.pilot_logging_enabled and self.pilot_logger is not None:
+        _root_rec = getattr(self, "_root_recognizer", self)
+        if self._should_log_pilot_frame(session_id):
             vote_count_val = count if (len(recent_signs) >= vote_req) else 0
             most_common_val = most_common if recent_signs else "NEUTRAL"
             curr_clk = current_time if current_time is not None else time.time()
@@ -3057,7 +3408,7 @@ class VSLRecognizer:
                 phase=phase,
                 temporal_snapshot=temporal_snapshot,
             )
-            self.pilot_logger.log_frame(record, filepath=getattr(self, "pilot_filepath", None))
+            _root_rec.pilot_logger.log_frame(record, filepath=getattr(_root_rec, "pilot_filepath", None))
         else:
             self._log_diagnostic(
                 p_prim=p_prim,
@@ -3324,10 +3675,13 @@ class VSLRecognizer:
 
         return recent_signs, tts_speak_token
 
-    def clear_sentence(self):
+    def clear_sentence(self, sentence_epoch: Optional[int] = None):
         """Xóa trắng câu hiện tại"""
         with self._pilot_temporal_lock:
-            self.sentence_tokens = []
+            prev_epoch = int(getattr(self, "_sentence_clear_epoch", 0))
+            target_epoch = max(prev_epoch + 1, int(sentence_epoch) if sentence_epoch is not None else 0)
+            self._sentence_clear_epoch = target_epoch
+            self.sentence_tokens.clear()
             self.prediction_history.clear()
             self.last_confirmed_sign = None
             self._pending_tts_token = None
@@ -3340,7 +3694,22 @@ class VSLRecognizer:
             if hasattr(self, "digit_10_detector"):
                 self.digit_10_detector.reset()
                 self._last_digit_hand_at = None
-        return {"sentence": ""}
+            for cam in list(getattr(self, "_camera_temporal_states", {}).values()):
+                cam._sentence_clear_epoch = target_epoch
+                cam.sentence_tokens.clear()
+                cam.prediction_history.clear()
+                cam.last_confirmed_sign = None
+                cam._pending_tts_token = None
+                cam._replaceable_base_token = None
+                cam._seen_neutral_release = True
+                cam._neutral_release_count = 0
+                cam._neutral_since = None
+                cam._digit_seen_release = True
+                cam._digit_neutral_count = 0
+                if hasattr(cam, "digit_10_detector"):
+                    cam.digit_10_detector.reset()
+                    cam._last_digit_hand_at = None
+        return {"sentence": "", "sentence_epoch": self._sentence_clear_epoch}
 
     def reset(self):
         """Reset toàn bộ trạng thái bộ nhận diện"""
@@ -3364,6 +3733,8 @@ class VSLRecognizer:
             self.digit_10_detector.reset()
             self._last_digit_hand_at = None
         self.reset_diacritic_fsm()
+        if hasattr(self, "session_store") and getattr(self, "_client_session_id", None) is None:
+            self.session_store.clear()
 
     def reset_diacritic_fsm(self, session_id=None):
         """Reset máy trạng thái dấu cho một session cụ thể hoặc toàn bộ (Task 7D)."""

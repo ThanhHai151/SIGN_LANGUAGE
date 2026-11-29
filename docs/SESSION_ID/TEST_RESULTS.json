@@ -1,0 +1,113 @@
+{
+  "task": "TASK 1.2 — FINAL CLOSURE (SESSION ID + DIGIT ZERO + LOCAL ACCEPTANCE)",
+  "baseline_commit": "a918980d4dcce43f5eebac045394c93d48fa4749",
+  "overall_status": "PASS",
+  "session_config": {
+    "header_name": "X-Session-ID",
+    "storage_mechanism": "sessionStorage ('vsl_session_id' + session-bound 'vsl_sentence_epoch') with in-memory fallback, synchronous duplicate-tab rotation, and server/client sentence_epoch gating preserved across same-tab refresh",
+    "SESSION_TTL_SEC": 1800,
+    "MAX_SESSIONS": 256,
+    "internal_test_fallback_guard": "_is_verified_internal_test_request disables '_testclient_default_' unconditionally whenever VSL_PRODUCTION=1, RENDER/RENDER_SERVICE_ID is set, uvicorn.server is loaded, proxy headers exist, or process is outside verified test runner",
+    "ephemeral_sessions": "Transient isolated clones (not stored in SessionStore._sessions, zero LRU eviction impact)",
+    "calibration_session_dir_cleanup": "TTL 1800s, max 64 session dirs under backend/data/personal_calibration/.sessions/"
+  },
+  "test_suites": {
+    "backend_session_isolation_and_digit_0_latest": {
+      "command": ".venv/Scripts/python.exe -m pytest backend/tests/test_session_isolation.py backend/tests/test_digit_0_landmarks.py -q",
+      "total": 45,
+      "passed": 45,
+      "failed": 0,
+      "status": "PASS"
+    },
+    "backend_full_regression_suite_excluding_testclient_deadlock": {
+      "command": ".venv/Scripts/python.exe -m pytest backend/tests/test_session_isolation.py backend/tests/test_digit_0_landmarks.py backend/tests/test_digit_classifier.py backend/tests/test_digit_10_detector.py backend/tests/test_digit_10_integration.py backend/tests/test_digit_aggregator.py backend/tests/test_digit_classifier_e2e.py backend/tests/test_digit_classifier_integration.py backend/tests/test_digits.py backend/tests/test_digit_letter_design.py backend/tests/test_mode_separation.py backend/tests/test_mode_filtering.py backend/tests/test_alphabet_recognition_integration.py backend/tests/test_alphabet_static_head_integration.py backend/tests/test_diacritic_camera_integration.py backend/tests/test_latency_and_tts_optimization.py -k \"not fastapi and not api_accepts and not invalid_mode\" -q",
+      "passed": 232,
+      "failed": 0,
+      "deselected_due_to_windows_sandbox_testclient_deadlock": 3,
+      "status": "PASS_WITH_LIVE_HTTP_COMPENSATION"
+    },
+    "deselected_testclient_contracts_verified_via_live_uvicorn_http": {
+      "server": "uvicorn backend.production:app --host 127.0.0.1 --port 8012 --workers 1",
+      "test_scenario_12_fastapi_endpoint_recognize_landmarks": "PASS (POST /api/recognize_landmarks mode='digits' -> sentence='10')",
+      "test_08_invalid_mode_returns_400_validation_error": "PASS (POST /api/recognize_landmarks mode='numbers' -> HTTP 400)",
+      "test_09_api_accepts_all_four_modes": "PASS (letters=200, digits=200, words=200, sentence=200)",
+      "starlette_testclient_in_sandbox": "NOT VERIFIED (deadlocks in anyio blocking portal inside Windows sandbox)"
+    },
+    "frontend_node_test_runner": {
+      "command": "node --test tests/sessionIsolation.test.js tests/cameraFraming.test.js tests/handTrackerStabilizer.test.js tests/ttsOrchestrator.test.js tests/wordScopeGuard.test.js src/components/pilotProtocol.test.js",
+      "total": 40,
+      "passed": 40,
+      "failed": 0,
+      "status": "PASS"
+    },
+    "baseline_recognition_comparison": {
+      "command": ".venv/Scripts/python.exe capture_baseline.py --mode compare",
+      "artifact_hashes_identical": true,
+      "new_regressions_count": 0,
+      "differences": [],
+      "status": "PASS"
+    },
+    "frontend_build_and_lint": {
+      "lint_command": "npm run lint",
+      "lint_errors": 0,
+      "lint_preexisting_warnings": 98,
+      "vite_build_command": "npm run build",
+      "vite_build_status": "PASS",
+      "bundle_js": "dist/assets/index-DJ_i3Jzv.js (1,370.34 kB)",
+      "bundle_css": "dist/assets/index-BuguWMxg.css (23.36 kB)"
+    }
+  },
+  "digit_0_verification": {
+    "dataset_o_samples_tested": 48,
+    "before_original_classifier_matched_0": 37,
+    "after_digits_mode_with_fallback_matched_0": 43,
+    "orig_rule_hits": 37,
+    "fallback_hits": 6,
+    "false_positives_on_21_non_o_letters": 0,
+    "false_positives_on_18_real_digits_1_to_9": 0,
+    "false_positives_fist_empty_partial_hand": 0,
+    "non_digits_modes_letters_words_sentence_letters_numbers": "PASS (returns 'O' / no digit_zero_fallback activation)",
+    "output_schema_on_confirm": {
+      "sign": "0",
+      "label": "Số 0",
+      "type": "digit",
+      "confirmed": true,
+      "new_token": "0",
+      "tts_speak": "không",
+      "sentence": "0"
+    }
+  },
+  "memory_benchmarks_render_equivalent_single_worker": {
+    "torch_num_threads": 1,
+    "rss_python_base_mb": 22.76,
+    "rss_after_libs_mb": 208.68,
+    "rss_after_models_only_mb": 231.48,
+    "rss_after_production_warm_index_mb": 401.76,
+    "rss_before_100_sessions_after_npz_fixture_load_mb": 403.35,
+    "rss_after_100_sessions_mb": 406.95,
+    "delta_100_sessions_pure_mb": 3.6,
+    "delta_from_warm_index_to_100_sessions_incl_fixture_mb": 5.19,
+    "npz_fixture_load_delta_mb": 1.59,
+    "per_session_estimate_kb": 36.86,
+    "peak_rss_mb": 407.71,
+    "delta_from_warm_index_to_peak_mb": 5.95,
+    "render_free_limit_mb": 512.0,
+    "dockerfile_python": "python:3.12-slim-bookworm",
+    "requirements_cloud_torch": "torch==2.12.0+cpu",
+    "within_512mb_budget_on_windows_probe": true
+  },
+  "runtime_production_uvicorn_probes": {
+    "GET /healthz": { "status": 200, "ready": true, "qipedc_index_available": true },
+    "GET /api/health": { "status": 200, "status_text": "online", "sstcn_classes": 102, "lexicon_total": 3327 },
+    "GET /": { "status": 200, "serves_html": true },
+    "POST /api/recognize_landmarks (digits natural 0 fallback)": { "status": 200, "sign": "0", "label": "Số 0", "tts_speak": "không", "sentence": "0" },
+    "POST /api/recognize_landmarks (digits dynamic 10)": { "status": 200, "sentence": "10" },
+    "POST /api/recognize_landmarks (invalid mode)": { "status": 400 },
+    "POST /api/recognize_landmarks (valid 4 modes)": { "letters": 200, "digits": 200, "words": 200, "sentence": 200 },
+    "POST /api/clear_sentence + stale sentence_epoch=0": { "status": 200, "stale_discarded": true, "user_B_unaffected": true },
+    "POST /api/clear_sentence x3 + post-refresh sentence_epoch=3 + stale epoch=2": { "status": 200, "post_refresh_epoch3_accepted": true, "stale_epoch2_discarded": true },
+    "POST /api/recognize_landmarks (headerless + Host: testserver)": { "status": 200, "never_used_testclient_default": true },
+    "POST /api/recognize_landmarks (invalid X-Session-ID)": { "status": 400 },
+    "POST /api/recognize_frame (stateless HSV)": { "status": 200 }
+  }
+}

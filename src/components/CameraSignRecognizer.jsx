@@ -7,6 +7,7 @@ import {
   sendSequenceForRecognition,
   sendLandmarksForRecognition,
   clearCurrentSentence,
+  bumpClientSentenceEpoch,
   speakVietnamese,
   cancelVietnameseSpeech,
   initSpeechSynthesisVoices,
@@ -859,6 +860,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
   // Dừng Camera
   const stopCamera = () => {
     requestGenRef.current += 1;
+    bumpClientSentenceEpoch();
     resetInstantCameraSession(false);
     isInferringRef.current = false;
     diagnostic.stop();
@@ -1018,6 +1020,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
     conversionModeRef.current = newMode;
     recognitionModeRef.current = newRecMode;
     requestGenRef.current += 1; // Vô hiệu hoá tất cả response đang bay (in-flight) của mode cũ
+    bumpClientSentenceEpoch();
     isInferringRef.current = false;
     instantHadHandsRef.current = false;
     instantNoHandCountRef.current = 0;
@@ -2257,6 +2260,7 @@ export default function CameraSignRecognizer({ ttsEnabled, practiceEntry, liveQi
           timestamp: releaseTs,
           landmark_extract_ts: releaseTs,
           request_send_ts: releaseTs,
+          ...(instantCameraSessionRef.current ? { camera_session_id: instantCameraSessionRef.current } : {}),
         })
           .then((relResp) => {
             if (releaseGen !== requestGenRef.current || conversionModeRef.current !== releaseMode) {

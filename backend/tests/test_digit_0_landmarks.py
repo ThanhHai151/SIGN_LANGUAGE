@@ -256,3 +256,49 @@ class TestDigit0Classification:
         assert res["status"] == "NO_MATCH"
         assert res["digit"] == "NEUTRAL"
 
+    def test_recognizer_digits_mode_recognizes_natural_zero_fallback_and_camera_batch(self):
+        """Chế độ 'digits' nhận diện được vòng tròn số 0 tự nhiên qua fallback (đơn khung & camera batch) mà không làm lệch chữ số 1-9 hay các chữ cái khác."""
+        import numpy as np
+
+        npz = np.load("backend/data/alphabet_v2/datasets/vsl_alphabet_static_v2.npz", allow_pickle=True)
+        cls_names = [str(c) for c in npz["classes"]]
+        o_lms = npz["landmarks"][npz["y"] == cls_names.index("O")]
+
+        # Tìm các mẫu O/0 tự nhiên mà VSLDigitClassifier chặt trả NO_MATCH nhưng chế độ 'digits' cần nhận là '0'
+        fallback_samples = []
+        for lm in o_lms:
+            lm_list = lm.tolist()
+            if self.clf.classify_detailed(lm_list)["status"] == "NO_MATCH":
+                res = self.rec.predict_landmarks(lm_list, mode="digits", session_id="d0_fb_probe", timestamp=500.0)
+                if res["sign"] == "0":
+                    fallback_samples.append(lm_list)
+                    assert res["label"] == "Số 0"
+                    assert res["type"] == "digit"
+                    assert res["tts_text"] is None or res["tts_text"] == "không"
+
+        assert len(fallback_samples) >= 5, f"Kỳ vọng fallback cứu được các mẫu số 0 tự nhiên, chỉ được {len(fallback_samples)}"
+
+        # Kiểm tra camera batch stream với mẫu số 0 tự nhiên xác nhận đúng token '0' và TTS 'không'
+        cam_frames = [
+            {"landmarks": fallback_samples[0], "multi_hands": [], "timestamp": 600.0 + i * 0.05}
+            for i in range(10)
+        ]
+        cam_results = self.rec.predict_camera_frames("cam_digit0_fb", "digits", cam_frames)
+        confirmed_events = [r for r in cam_results if r.get("confirmed")]
+        assert len(confirmed_events) == 1
+        assert confirmed_events[0]["sign"] == "0"
+        assert confirmed_events[0]["new_token"] == "0"
+        assert confirmed_events[0]["tts_speak"] == "không"
+        assert confirmed_events[0]["sentence"] == "0"
+
+        # Kiểm tra toàn bộ 21 chữ cái không phải O tuyệt đối không kích hoạt số 0 fallback
+        for idx, letter in enumerate(cls_names):
+            if letter == "O":
+                continue
+            for lm in npz["landmarks"][npz["y"] == idx]:
+                lm_list = lm.tolist()
+                if self.clf.classify_detailed(lm_list)["status"] == "NO_MATCH":
+                    r_other = self.rec.predict_landmarks(lm_list, mode="digits", session_id=f"non_o_{letter}", timestamp=700.0)
+                    assert r_other["sign"] != "0", f"Chữ {letter} không được kích hoạt nhầm số 0 fallback"
+
+

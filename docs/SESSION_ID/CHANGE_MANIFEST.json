@@ -1,0 +1,182 @@
+{
+  "task": "TASK 1.2 — FINAL CLOSURE (SESSION ID + DIGIT ZERO + LOCAL ACCEPTANCE)",
+  "baseline_commit": "a918980d4dcce43f5eebac045394c93d48fa4749",
+  "modified_files": [
+    {
+      "path": "backend/app.py",
+      "backup_path": "docs/SESSION_ID/backup/backend/app.py",
+      "category": "Session ID routing, _is_verified_internal_test_request guard, ephemeral lease, sentence_epoch gating, calibration cleanup",
+      "status": "MODIFIED",
+      "sha256_before": "fdf26be178efc759d719c648811a350fc9e321eeed24aee385714b6d3fa8a8fe",
+      "sha256_after": "aa99a0f162281cb0c679c454dd3b59c9246e4d002142c4b00c2adc467b3214ee",
+      "size_bytes": 117112,
+      "lines_added": 440,
+      "lines_removed": 59
+    },
+    {
+      "path": "backend/production.py",
+      "backup_path": null,
+      "category": "Mark VSL_PRODUCTION=1 when started outside pytest runtime",
+      "status": "MODIFIED",
+      "sha256_before": null,
+      "sha256_after": "7feb94257856efc0459d72c330ec017ab507b080885eabe291b8019febb988e6",
+      "size_bytes": 3037
+    },
+    {
+      "path": "backend/vision/recognizer.py",
+      "backup_path": "docs/SESSION_ID/backup/backend/vision/recognizer.py",
+      "category": "SessionStore + _SessionLease (ephemeral + sentence_clear_epoch) + _classify_digit_0_fallback (digits mode only)",
+      "status": "MODIFIED",
+      "sha256_before": "2b4f7522c08a79b16120efca3ce411f79fa2b27cbd22fa4e01d416855f2c25e2",
+      "sha256_after": "d4ca4467cdd4c2fdd0f620439d80cb53e9cee0000b33dc1ca12121060374b4c0",
+      "size_bytes": 193928,
+      "lines_added": 387,
+      "lines_removed": 16
+    },
+    {
+      "path": "backend/models/alphabet_static_head.py",
+      "backup_path": "docs/SESSION_ID/backup/backend/models/alphabet_static_head.py",
+      "category": "Inference safety (.eval() guard, no weights changed)",
+      "status": "MODIFIED",
+      "sha256_before": "b7b0f26dd88a728a62674f990f883aac288156620cb996a185183bfec3ad983d",
+      "sha256_after": "b5f21c1b090180358d72005dae3d1b53f17bd5d135bbb2820a1a71c1bcbc4249",
+      "size_bytes": 7939,
+      "lines_added": 2,
+      "lines_removed": 1
+    },
+    {
+      "path": "backend/vision/word_debugger.py",
+      "backup_path": "docs/SESSION_ID/backup/backend/vision/word_debugger.py",
+      "category": "Session ownership isolation",
+      "status": "MODIFIED",
+      "sha256_before": "ad006248d3400ce461e4fb32903c3472b8c0e6ac6633af4e263c311d89d24f93",
+      "sha256_after": "93cdcaf0d848f4d407463d595409cc879af37713b0862bfe988f8572a163466a",
+      "size_bytes": 41159,
+      "lines_added": 35,
+      "lines_removed": 9
+    },
+    {
+      "path": "backend/tests/test_digit_0_landmarks.py",
+      "backup_path": null,
+      "category": "Digit 0 fallback unit & recognizer camera batch regression test",
+      "status": "MODIFIED",
+      "sha256_before": null,
+      "sha256_after": "21513ce76e09aed55448edee97adb325ef183f1bd439dde14bc40bdd77713e17",
+      "size_bytes": 16123
+    },
+    {
+      "path": "src/services/api.js",
+      "backup_path": "docs/SESSION_ID/backup/src/services/api.js",
+      "category": "X-Session-ID header, synchronous duplicate-tab rotation, persistent session-bound vsl_sentence_epoch across refresh",
+      "status": "MODIFIED",
+      "sha256_before": "6b1b4d96b4fb18f9f1897b04228e070876bb6c165c6a341d46fd48ebce0414c7",
+      "sha256_after": "9b28fe3e11393e0b4a2d2a9e9c10009de13ca55d4a48254b0cd4c238a2b315c6",
+      "size_bytes": 38380,
+      "lines_added": 274,
+      "lines_removed": 10
+    },
+    {
+      "path": "src/services/wordDebugApi.js",
+      "backup_path": "docs/SESSION_ID/backup/src/services/wordDebugApi.js",
+      "category": "X-Session-ID header forwarding for Word Debug API",
+      "status": "MODIFIED",
+      "sha256_before": "b3a6f579f24611e3626310d040249bd8def43327f91e9ee8b5c5c43caef75c8d",
+      "sha256_after": "cb96371432e92a36ab535b67df62fc0e0f218a9a6a09daeca04a35115a5d8541",
+      "size_bytes": 3402,
+      "lines_added": 15,
+      "lines_removed": 4
+    },
+    {
+      "path": "src/components/CameraSignRecognizer.jsx",
+      "backup_path": "docs/SESSION_ID/backup/src/components/CameraSignRecognizer.jsx",
+      "category": "Mode switch / camera stop sentence_epoch & instant session isolation",
+      "status": "MODIFIED",
+      "sha256_before": "47bb458a164457426c2a6a053c082700ccce143478daf1215456813556c0cd15",
+      "sha256_after": "29588de33416809aecaf2578a1dafc402bf71a0e0b663f93fef641769a824032",
+      "size_bytes": 143698,
+      "lines_added": 4,
+      "lines_removed": 0
+    }
+  ],
+  "unchanged_inspected_files_with_backup": [
+    {
+      "path": "backend/vision/pilot_logger.py",
+      "backup_path": "docs/SESSION_ID/backup/backend/vision/pilot_logger.py",
+      "status": "UNCHANGED_VERIFIED",
+      "sha256": "210a53c2913c81d89f01d02a9307b8d57316d19acee0218b2ee4533cc6e4877d",
+      "size_bytes": 34050
+    },
+    {
+      "path": "src/services/apiBase.js",
+      "backup_path": "docs/SESSION_ID/backup/src/services/apiBase.js",
+      "status": "UNCHANGED_VERIFIED",
+      "sha256": "e5ed831c13ee8ac2d1d665613e7f385d63f912e9f0d6e08dd010bc62b5d95ff4",
+      "size_bytes": 93
+    }
+  ],
+  "created_files": [
+    {
+      "path": "backend/tests/test_session_isolation.py",
+      "status": "CREATED",
+      "sha256": "1f69d8b768f57663e1dc4a58b5ce1f0b91977cd5396131e6a348ead2950ba132",
+      "size_bytes": 50005
+    },
+    {
+      "path": "tests/sessionIsolation.test.js",
+      "status": "CREATED",
+      "sha256": "a7d115eca34f418146446a6fa7327f7620b659bc1b128bef12eab075ab83b10d",
+      "size_bytes": 6662
+    },
+    {
+      "path": "docs/SESSION_ID/TASK_1_0_DEPLOYMENT_AUDIT.md",
+      "status": "CREATED"
+    },
+    {
+      "path": "docs/SESSION_ID/TASK_1_1_REPORT.md",
+      "status": "CREATED"
+    },
+    {
+      "path": "docs/SESSION_ID/TASK_1_2_FINAL_REPORT.md",
+      "status": "CREATED"
+    },
+    {
+      "path": "docs/SESSION_ID/BASELINE_RESULTS.json",
+      "status": "CREATED"
+    },
+    {
+      "path": "docs/SESSION_ID/POST_CHANGE_RECOGNITION_RESULTS.json",
+      "status": "CREATED",
+      "sha256": "4d8165f85779466c15300857b9eb6ab230bddec74a702395747648b00fe3a533",
+      "size_bytes": 126978
+    },
+    {
+      "path": "docs/SESSION_ID/TEST_RESULTS.json",
+      "status": "CREATED"
+    },
+    {
+      "path": "docs/SESSION_ID/CHANGE_MANIFEST.json",
+      "status": "CREATED"
+    }
+  ],
+  "excluded_from_commit_push": [
+    "docs/SESSION_ID/backup/",
+    "dist/",
+    "node_modules/",
+    ".venv/",
+    "backend/data/personal_calibration/.sessions/",
+    "backend/data/diagnostics/",
+    "backend/data/word_debug/"
+  ],
+  "immutable_ai_artifacts_verified": {
+    "backend/models/weights/sign_sstcn_attention_model.pth": "2a8ddcc4d06c4f23aa7910caf77371848034dcdf8f4749d134c5894764cf9697",
+    "backend/models/weights.pt": "6965b4ffd9eed45c10317f0cc4eff453470ea4552c081f18ea997d74365907be",
+    "backend/models/alphabet_static_head_v1.pt": "cab8123e23ed41a6088ba1c6e80a8aaaa9a382663418cc669eacff834795c254",
+    "backend/data/qipedc_reference/live_index.npz": "c85ad330d3ecf5350d9b9ac888539bfc0b2cb474821e1b22b0f26cf9b40d3d89",
+    "backend/data/vsl_lexicon.json": "2fe74898611699f1d3f4072acffde3cec6b1b0de000d7e25e217555e0143a855",
+    "backend/data/sign_descriptions.json": "ec17f965ef4cef63908e927cf4e0dfaf5fbc90ed2ffe365348ef44acb2f098ce",
+    "backend/data/motion_quality.json": "de386840576bc4fdf02720c85d1e7e90956b8f520171f5553285ff3cb6f40f47",
+    "backend/data/letter_clips.json": "e6a57cf73403bdddb419558a523a6af8633efb4b63c1e1227d491e194bbea71e",
+    "backend/data/sources/vi_compounds.txt": "45f48ad2206ebf3c068cfe7cf3bb32cb0499f8708cbe020b3b4750275d493d6e"
+  },
+  "all_ai_artifacts_untouched": true
+}

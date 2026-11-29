@@ -1,0 +1,2842 @@
+{
+  "task": "TASK 1.1 — Baseline Recognition & Artifact Integrity",
+  "baseline_commit": "a918980d4dcce43f5eebac045394c93d48fa4749",
+  "artifact_sha256": {
+    "backend/models/weights/sign_sstcn_attention_model.pth": {
+      "sha256": "2a8ddcc4d06c4f23aa7910caf77371848034dcdf8f4749d134c5894764cf9697",
+      "size_bytes": 8186546
+    },
+    "backend/models/weights.pt": {
+      "sha256": "6965b4ffd9eed45c10317f0cc4eff453470ea4552c081f18ea997d74365907be",
+      "size_bytes": 369179
+    },
+    "backend/models/alphabet_static_head_v1.pt": {
+      "sha256": "cab8123e23ed41a6088ba1c6e80a8aaaa9a382663418cc669eacff834795c254",
+      "size_bytes": 35544
+    },
+    "backend/data/qipedc_reference/live_index.npz": {
+      "sha256": "c85ad330d3ecf5350d9b9ac888539bfc0b2cb474821e1b22b0f26cf9b40d3d89",
+      "size_bytes": 33365307
+    },
+    "backend/data/vsl_lexicon.json": {
+      "sha256": "2fe74898611699f1d3f4072acffde3cec6b1b0de000d7e25e217555e0143a855",
+      "size_bytes": 2175822
+    },
+    "backend/data/sign_descriptions.json": {
+      "sha256": "ec17f965ef4cef63908e927cf4e0dfaf5fbc90ed2ffe365348ef44acb2f098ce",
+      "size_bytes": 3539895
+    },
+    "backend/data/motion_quality.json": {
+      "sha256": "de386840576bc4fdf02720c85d1e7e90956b8f520171f5553285ff3cb6f40f47",
+      "size_bytes": 455894
+    },
+    "backend/data/letter_clips.json": {
+      "sha256": "e6a57cf73403bdddb419558a523a6af8633efb4b63c1e1227d491e194bbea71e",
+      "size_bytes": 3204
+    },
+    "backend/data/sources/vi_compounds.txt": {
+      "sha256": "45f48ad2206ebf3c068cfe7cf3bb32cb0499f8708cbe020b3b4750275d493d6e",
+      "size_bytes": 889413
+    }
+  },
+  "source_backup_sha256": {
+    "backend/app.py": {
+      "backup_sha256": "fdf26be178efc759d719c648811a350fc9e321eeed24aee385714b6d3fa8a8fe",
+      "workspace_sha256": "fdf26be178efc759d719c648811a350fc9e321eeed24aee385714b6d3fa8a8fe",
+      "size_bytes": 98360
+    },
+    "backend/vision/recognizer.py": {
+      "backup_sha256": "2b4f7522c08a79b16120efca3ce411f79fa2b27cbd22fa4e01d416855f2c25e2",
+      "workspace_sha256": "2b4f7522c08a79b16120efca3ce411f79fa2b27cbd22fa4e01d416855f2c25e2",
+      "size_bytes": 175485
+    },
+    "backend/models/alphabet_static_head.py": {
+      "backup_sha256": "b7b0f26dd88a728a62674f990f883aac288156620cb996a185183bfec3ad983d",
+      "workspace_sha256": "b7b0f26dd88a728a62674f990f883aac288156620cb996a185183bfec3ad983d",
+      "size_bytes": 7908
+    },
+    "backend/vision/word_debugger.py": {
+      "backup_sha256": "ad006248d3400ce461e4fb32903c3472b8c0e6ac6633af4e263c311d89d24f93",
+      "workspace_sha256": "ad006248d3400ce461e4fb32903c3472b8c0e6ac6633af4e263c311d89d24f93",
+      "size_bytes": 39345
+    },
+    "backend/vision/pilot_logger.py": {
+      "backup_sha256": "210a53c2913c81d89f01d02a9307b8d57316d19acee0218b2ee4533cc6e4877d",
+      "workspace_sha256": "210a53c2913c81d89f01d02a9307b8d57316d19acee0218b2ee4533cc6e4877d",
+      "size_bytes": 34050
+    },
+    "src/services/api.js": {
+      "backup_sha256": "6b1b4d96b4fb18f9f1897b04228e070876bb6c165c6a341d46fd48ebce0414c7",
+      "workspace_sha256": "6b1b4d96b4fb18f9f1897b04228e070876bb6c165c6a341d46fd48ebce0414c7",
+      "size_bytes": 29023
+    },
+    "src/services/apiBase.js": {
+      "backup_sha256": "e5ed831c13ee8ac2d1d665613e7f385d63f912e9f0d6e08dd010bc62b5d95ff4",
+      "workspace_sha256": "e5ed831c13ee8ac2d1d665613e7f385d63f912e9f0d6e08dd010bc62b5d95ff4",
+      "size_bytes": 93
+    },
+    "src/services/wordDebugApi.js": {
+      "backup_sha256": "b3a6f579f24611e3626310d040249bd8def43327f91e9ee8b5c5c43caef75c8d",
+      "workspace_sha256": "b3a6f579f24611e3626310d040249bd8def43327f91e9ee8b5c5c43caef75c8d",
+      "size_bytes": 3133
+    },
+    "src/components/CameraSignRecognizer.jsx": {
+      "backup_sha256": "47bb458a164457426c2a6a053c082700ccce143478daf1215456813556c0cd15",
+      "workspace_sha256": "47bb458a164457426c2a6a053c082700ccce143478daf1215456813556c0cd15",
+      "size_bytes": 143495
+    }
+  },
+  "recognition_baseline": {
+    "static_letters_single_frame": {
+      "A": [
+        {
+          "sign": "A",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "A",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "A",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "A",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": true,
+          "new_token": "A",
+          "tts_speak": null,
+          "sentence": "A"
+        },
+        {
+          "sign": "A",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "A"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": "A",
+          "sentence": "A"
+        }
+      ],
+      "B": [
+        {
+          "sign": "B",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "B",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "B",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "B",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "B",
+          "tts_speak": "B",
+          "sentence": "B"
+        },
+        {
+          "sign": "B",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "B"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "B"
+        }
+      ],
+      "C": [
+        {
+          "sign": "C",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "C",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "C",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "C",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "C",
+          "tts_speak": "C",
+          "sentence": "C"
+        },
+        {
+          "sign": "C",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "C"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "C"
+        }
+      ],
+      "D": [
+        {
+          "sign": "D",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "D",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "D",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "D",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "D",
+          "tts_speak": null,
+          "sentence": "D"
+        },
+        {
+          "sign": "D",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "D"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": "D",
+          "sentence": "D"
+        }
+      ],
+      "E": [
+        {
+          "sign": "E",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "E",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "E",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "E",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "E",
+          "tts_speak": null,
+          "sentence": "E"
+        },
+        {
+          "sign": "E",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "E"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": "E",
+          "sentence": "E"
+        }
+      ],
+      "G": [
+        {
+          "sign": "G",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "G",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "G",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "G",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "G",
+          "tts_speak": "G",
+          "sentence": "G"
+        },
+        {
+          "sign": "G",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "G"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "G"
+        }
+      ],
+      "H": [
+        {
+          "sign": "H",
+          "confidence": 0.97,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "H",
+          "confidence": 0.97,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "H",
+          "confidence": 0.97,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "H",
+          "confidence": 0.97,
+          "source": "static_head",
+          "confirmed": true,
+          "new_token": "H",
+          "tts_speak": "H",
+          "sentence": "H"
+        },
+        {
+          "sign": "H",
+          "confidence": 0.97,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "H"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "H"
+        }
+      ],
+      "I": [
+        {
+          "sign": "I",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "I",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "I",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "I",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "I",
+          "tts_speak": "I",
+          "sentence": "I"
+        },
+        {
+          "sign": "I",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "I"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "I"
+        }
+      ],
+      "K": [
+        {
+          "sign": "K",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "K",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "K",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "K",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "K",
+          "tts_speak": "K",
+          "sentence": "K"
+        },
+        {
+          "sign": "K",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "K"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "K"
+        }
+      ],
+      "L": [
+        {
+          "sign": "L",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "L",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "L",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "L",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "L",
+          "tts_speak": "L",
+          "sentence": "L"
+        },
+        {
+          "sign": "L",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "L"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "L"
+        }
+      ],
+      "M": [
+        {
+          "sign": "M",
+          "confidence": 0.82,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "M",
+          "confidence": 0.82,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "M",
+          "confidence": 0.82,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "M",
+          "confidence": 0.82,
+          "source": "static_head",
+          "confirmed": true,
+          "new_token": "M",
+          "tts_speak": "M",
+          "sentence": "M"
+        },
+        {
+          "sign": "M",
+          "confidence": 0.82,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "M"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "M"
+        }
+      ],
+      "N": [
+        {
+          "sign": "N",
+          "confidence": 0.83,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "N",
+          "confidence": 0.83,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "N",
+          "confidence": 0.83,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "N",
+          "confidence": 0.83,
+          "source": "static_head",
+          "confirmed": true,
+          "new_token": "N",
+          "tts_speak": "N",
+          "sentence": "N"
+        },
+        {
+          "sign": "N",
+          "confidence": 0.83,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "N"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "N"
+        }
+      ],
+      "O": [
+        {
+          "sign": "O",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "O",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "O",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "O",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": true,
+          "new_token": "O",
+          "tts_speak": null,
+          "sentence": "O"
+        },
+        {
+          "sign": "O",
+          "confidence": 0.96,
+          "source": "static_head_fallback",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "O"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": "O",
+          "sentence": "O"
+        }
+      ],
+      "P": [
+        {
+          "sign": "P",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "P",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "P",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "P",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "P",
+          "tts_speak": "P",
+          "sentence": "P"
+        },
+        {
+          "sign": "P",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "P"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "P"
+        }
+      ],
+      "Q": [
+        {
+          "sign": "Q",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Q",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Q",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Q",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "Q",
+          "tts_speak": "Q",
+          "sentence": "Q"
+        },
+        {
+          "sign": "Q",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "Q"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "Q"
+        }
+      ],
+      "R": [
+        {
+          "sign": "R",
+          "confidence": 0.81,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "R",
+          "confidence": 0.81,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "R",
+          "confidence": 0.81,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "R",
+          "confidence": 0.81,
+          "source": "static_head",
+          "confirmed": true,
+          "new_token": "R",
+          "tts_speak": "R",
+          "sentence": "R"
+        },
+        {
+          "sign": "R",
+          "confidence": 0.81,
+          "source": "static_head",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "R"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "R"
+        }
+      ],
+      "S": [
+        {
+          "sign": "S",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "S",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "S",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "S",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "S",
+          "tts_speak": "S",
+          "sentence": "S"
+        },
+        {
+          "sign": "S",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "S"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "S"
+        }
+      ],
+      "T": [
+        {
+          "sign": "T",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "T",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "T",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "T",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "T",
+          "tts_speak": "T",
+          "sentence": "T"
+        },
+        {
+          "sign": "T",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "T"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "T"
+        }
+      ],
+      "U": [
+        {
+          "sign": "U",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "U",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "U",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "U",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "U",
+          "tts_speak": null,
+          "sentence": "U"
+        },
+        {
+          "sign": "U",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "U"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": "U",
+          "sentence": "U"
+        }
+      ],
+      "V": [
+        {
+          "sign": "V",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "V",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "V",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "V",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "V",
+          "tts_speak": "V",
+          "sentence": "V"
+        },
+        {
+          "sign": "V",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "V"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "V"
+        }
+      ],
+      "X": [
+        {
+          "sign": "X",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "X",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "X",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "X",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "X",
+          "tts_speak": "X",
+          "sentence": "X"
+        },
+        {
+          "sign": "X",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "X"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "X"
+        }
+      ],
+      "Y": [
+        {
+          "sign": "Y",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Y",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Y",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "Y",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": true,
+          "new_token": "Y",
+          "tts_speak": "Y",
+          "sentence": "Y"
+        },
+        {
+          "sign": "Y",
+          "confidence": 0.95,
+          "source": "geometric_rule",
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "Y"
+        },
+        {
+          "sign": "NEUTRAL",
+          "confidence": 0.0,
+          "source": null,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "Y"
+        }
+      ]
+    },
+    "static_letters_camera_batch": {
+      "A": {
+        "signs": [
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "A"
+        ],
+        "final_sentence": "A"
+      },
+      "B": {
+        "signs": [
+          "B",
+          "B",
+          "B",
+          "B",
+          "B",
+          "B",
+          "B",
+          "B",
+          "B",
+          "B"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "B"
+        ],
+        "final_sentence": "B"
+      },
+      "C": {
+        "signs": [
+          "C",
+          "C",
+          "C",
+          "C",
+          "C",
+          "C",
+          "C",
+          "C",
+          "C",
+          "C"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "C"
+        ],
+        "final_sentence": "C"
+      },
+      "D": {
+        "signs": [
+          "D",
+          "D",
+          "D",
+          "D",
+          "D",
+          "D",
+          "D",
+          "D",
+          "D",
+          "D"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "D"
+        ],
+        "final_sentence": "D"
+      },
+      "E": {
+        "signs": [
+          "E",
+          "E",
+          "E",
+          "E",
+          "E",
+          "E",
+          "E",
+          "E",
+          "E",
+          "E"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "E"
+        ],
+        "final_sentence": "E"
+      },
+      "G": {
+        "signs": [
+          "G",
+          "G",
+          "G",
+          "G",
+          "G",
+          "G",
+          "G",
+          "G",
+          "G",
+          "G"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "G"
+        ],
+        "final_sentence": "G"
+      },
+      "H": {
+        "signs": [
+          "H",
+          "H",
+          "H",
+          "H",
+          "H",
+          "H",
+          "H",
+          "H",
+          "H",
+          "H"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "H"
+        ],
+        "final_sentence": "H"
+      },
+      "I": {
+        "signs": [
+          "I",
+          "I",
+          "I",
+          "I",
+          "I",
+          "I",
+          "I",
+          "I",
+          "I",
+          "I"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "I"
+        ],
+        "final_sentence": "I"
+      },
+      "K": {
+        "signs": [
+          "K",
+          "K",
+          "K",
+          "K",
+          "K",
+          "K",
+          "K",
+          "K",
+          "K",
+          "K"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "K"
+        ],
+        "final_sentence": "K"
+      },
+      "L": {
+        "signs": [
+          "L",
+          "L",
+          "L",
+          "L",
+          "L",
+          "L",
+          "L",
+          "L",
+          "L",
+          "L"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "L"
+        ],
+        "final_sentence": "L"
+      },
+      "M": {
+        "signs": [
+          "M",
+          "M",
+          "M",
+          "M",
+          "M",
+          "M",
+          "M",
+          "M",
+          "M",
+          "M"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "M"
+        ],
+        "final_sentence": "M"
+      },
+      "N": {
+        "signs": [
+          "N",
+          "N",
+          "N",
+          "N",
+          "N",
+          "N",
+          "N",
+          "N",
+          "N",
+          "N"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "N"
+        ],
+        "final_sentence": "N"
+      },
+      "O": {
+        "signs": [
+          "O",
+          "O",
+          "O",
+          "O",
+          "O",
+          "O",
+          "O",
+          "O",
+          "O",
+          "O"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "O"
+        ],
+        "final_sentence": "O"
+      },
+      "P": {
+        "signs": [
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "P"
+        ],
+        "final_sentence": "P"
+      },
+      "Q": {
+        "signs": [
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q",
+          "Q"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "Q"
+        ],
+        "final_sentence": "Q"
+      },
+      "R": {
+        "signs": [
+          "R",
+          "R",
+          "R",
+          "R",
+          "R",
+          "R",
+          "R",
+          "R",
+          "R",
+          "R"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "R"
+        ],
+        "final_sentence": "R"
+      },
+      "S": {
+        "signs": [
+          "S",
+          "S",
+          "S",
+          "S",
+          "S",
+          "S",
+          "S",
+          "S",
+          "S",
+          "S"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "S"
+        ],
+        "final_sentence": "S"
+      },
+      "T": {
+        "signs": [
+          "T",
+          "T",
+          "T",
+          "T",
+          "T",
+          "T",
+          "T",
+          "T",
+          "T",
+          "T"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "T"
+        ],
+        "final_sentence": "T"
+      },
+      "U": {
+        "signs": [
+          "U",
+          "U",
+          "U",
+          "U",
+          "U",
+          "U",
+          "U",
+          "U",
+          "U",
+          "U"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "U"
+        ],
+        "final_sentence": "U"
+      },
+      "V": {
+        "signs": [
+          "V",
+          "V",
+          "V",
+          "V",
+          "V",
+          "V",
+          "V",
+          "V",
+          "V",
+          "V"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "V"
+        ],
+        "final_sentence": "V"
+      },
+      "X": {
+        "signs": [
+          "X",
+          "X",
+          "X",
+          "X",
+          "X",
+          "X",
+          "X",
+          "X",
+          "X",
+          "X"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "X"
+        ],
+        "final_sentence": "X"
+      },
+      "Y": {
+        "signs": [
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y",
+          "Y"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "Y"
+        ],
+        "final_sentence": "Y"
+      }
+    },
+    "dynamic_diacritics_7": {
+      "Ă": {
+        "confirmed_tokens": [
+          "A",
+          "Ă"
+        ],
+        "replaced_tokens": [
+          "A"
+        ],
+        "spoken_tokens": [
+          "Ă"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Ă",
+        "frame_count": 128,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "N",
+          "A",
+          "Ă"
+        ]
+      },
+      "Â": {
+        "confirmed_tokens": [
+          "A",
+          "Â"
+        ],
+        "replaced_tokens": [
+          "A"
+        ],
+        "spoken_tokens": [
+          "Â"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CANDIDATE",
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Â",
+        "frame_count": 111,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "N",
+          "A",
+          "Â",
+          "S"
+        ]
+      },
+      "Đ": {
+        "confirmed_tokens": [
+          "D",
+          "Đ"
+        ],
+        "replaced_tokens": [
+          "D"
+        ],
+        "spoken_tokens": [
+          "Đ"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Đ",
+        "frame_count": 105,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "D",
+          "Đ"
+        ]
+      },
+      "Ê": {
+        "confirmed_tokens": [
+          "E",
+          "Ê"
+        ],
+        "replaced_tokens": [
+          "E"
+        ],
+        "spoken_tokens": [
+          "Ê"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Ê",
+        "frame_count": 129,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "C",
+          "E",
+          "A",
+          "Ê"
+        ]
+      },
+      "Ô": {
+        "confirmed_tokens": [
+          "O",
+          "Ô"
+        ],
+        "replaced_tokens": [
+          "O"
+        ],
+        "spoken_tokens": [
+          "Ô"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Ô",
+        "frame_count": 68,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "G",
+          "O",
+          "E",
+          "Ô"
+        ]
+      },
+      "Ơ": {
+        "confirmed_tokens": [
+          "O",
+          "Ơ"
+        ],
+        "replaced_tokens": [
+          "O"
+        ],
+        "spoken_tokens": [
+          "Ơ"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CANDIDATE",
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Ơ",
+        "frame_count": 89,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "M",
+          "O",
+          "Ơ",
+          "S"
+        ]
+      },
+      "Ư": {
+        "confirmed_tokens": [
+          "U",
+          "Ư"
+        ],
+        "replaced_tokens": [
+          "U"
+        ],
+        "spoken_tokens": [
+          "Ư"
+        ],
+        "fsm_states": [
+          "DIACRITIC_CONFIRMED",
+          "COOLDOWN"
+        ],
+        "final_sentence": "Ư",
+        "frame_count": 118,
+        "unique_signs_seen": [
+          "NEUTRAL",
+          "U",
+          "Ư",
+          "O",
+          "S"
+        ]
+      }
+    },
+    "digits_single_frame_0_to_9": {
+      "0": [
+        {
+          "sign": "0",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "0",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "0",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "0",
+          "confidence": 0.95,
+          "confirmed": true,
+          "new_token": "0",
+          "tts_speak": "không",
+          "sentence": "0"
+        },
+        {
+          "sign": "0",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "0"
+        }
+      ],
+      "1": [
+        {
+          "sign": "1",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "1",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "1",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "1",
+          "confidence": 0.92,
+          "confirmed": true,
+          "new_token": "1",
+          "tts_speak": "một",
+          "sentence": "1"
+        },
+        {
+          "sign": "1",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "1"
+        }
+      ],
+      "2": [
+        {
+          "sign": "2",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "2",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "2",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "2",
+          "confidence": 0.92,
+          "confirmed": true,
+          "new_token": "2",
+          "tts_speak": "hai",
+          "sentence": "2"
+        },
+        {
+          "sign": "2",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "2"
+        }
+      ],
+      "3": [
+        {
+          "sign": "3",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "3",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "3",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "3",
+          "confidence": 0.95,
+          "confirmed": true,
+          "new_token": "3",
+          "tts_speak": "ba",
+          "sentence": "3"
+        },
+        {
+          "sign": "3",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "3"
+        }
+      ],
+      "4": [
+        {
+          "sign": "4",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "4",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "4",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "4",
+          "confidence": 0.92,
+          "confirmed": true,
+          "new_token": "4",
+          "tts_speak": "bốn",
+          "sentence": "4"
+        },
+        {
+          "sign": "4",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "4"
+        }
+      ],
+      "5": [
+        {
+          "sign": "5",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "5",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "5",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "5",
+          "confidence": 0.95,
+          "confirmed": true,
+          "new_token": "5",
+          "tts_speak": "năm",
+          "sentence": "5"
+        },
+        {
+          "sign": "5",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "5"
+        }
+      ],
+      "6": [
+        {
+          "sign": "6",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "6",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "6",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "6",
+          "confidence": 0.95,
+          "confirmed": true,
+          "new_token": "6",
+          "tts_speak": "sáu",
+          "sentence": "6"
+        },
+        {
+          "sign": "6",
+          "confidence": 0.95,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "6"
+        }
+      ],
+      "7": [
+        {
+          "sign": "7",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "7",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "7",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "7",
+          "confidence": 0.9,
+          "confirmed": true,
+          "new_token": "7",
+          "tts_speak": "bảy",
+          "sentence": "7"
+        },
+        {
+          "sign": "7",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "7"
+        }
+      ],
+      "8": [
+        {
+          "sign": "8",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "8",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "8",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "8",
+          "confidence": 0.92,
+          "confirmed": true,
+          "new_token": "8",
+          "tts_speak": "tám",
+          "sentence": "8"
+        },
+        {
+          "sign": "8",
+          "confidence": 0.92,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "8"
+        }
+      ],
+      "9": [
+        {
+          "sign": "9",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "9",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "9",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": ""
+        },
+        {
+          "sign": "9",
+          "confidence": 0.9,
+          "confirmed": true,
+          "new_token": "9",
+          "tts_speak": "chín",
+          "sentence": "9"
+        },
+        {
+          "sign": "9",
+          "confidence": 0.9,
+          "confirmed": false,
+          "new_token": null,
+          "tts_speak": null,
+          "sentence": "9"
+        }
+      ]
+    },
+    "digit_10_dynamic": {
+      "confirmed_tokens": [
+        "10"
+      ],
+      "spoken_tokens": [
+        "mười"
+      ],
+      "final_sentence": "10",
+      "unique_signs": [
+        "NEUTRAL",
+        "10"
+      ]
+    },
+    "digits_camera_batch": {
+      "0": {
+        "signs": [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "0"
+        ],
+        "final_sentence": "0"
+      },
+      "1": {
+        "signs": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "1"
+        ],
+        "final_sentence": "1"
+      },
+      "2": {
+        "signs": [
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "2"
+        ],
+        "final_sentence": "2"
+      },
+      "3": {
+        "signs": [
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3",
+          "3"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "3"
+        ],
+        "final_sentence": "3"
+      },
+      "4": {
+        "signs": [
+          "4",
+          "4",
+          "4",
+          "4",
+          "4",
+          "4",
+          "4",
+          "4"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "4"
+        ],
+        "final_sentence": "4"
+      },
+      "5": {
+        "signs": [
+          "5",
+          "5",
+          "5",
+          "5",
+          "5",
+          "5",
+          "5",
+          "5"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "5"
+        ],
+        "final_sentence": "5"
+      },
+      "6": {
+        "signs": [
+          "6",
+          "6",
+          "6",
+          "6",
+          "6",
+          "6",
+          "6",
+          "6"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "6"
+        ],
+        "final_sentence": "6"
+      },
+      "7": {
+        "signs": [
+          "7",
+          "7",
+          "7",
+          "7",
+          "7",
+          "7",
+          "7",
+          "7"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "7"
+        ],
+        "final_sentence": "7"
+      },
+      "8": {
+        "signs": [
+          "8",
+          "8",
+          "8",
+          "8",
+          "8",
+          "8",
+          "8",
+          "8"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "8"
+        ],
+        "final_sentence": "8"
+      },
+      "9": {
+        "signs": [
+          "9",
+          "9",
+          "9",
+          "9",
+          "9",
+          "9",
+          "9",
+          "9"
+        ],
+        "confirmed_indices": [
+          5
+        ],
+        "emitted_tokens": [
+          "9"
+        ],
+        "final_sentence": "9"
+      }
+    },
+    "vocabulary_qipedc_dtw": {
+      "q-may-gio": {
+        "sign": "mấy giờ?",
+        "entry_id": "q-may-gio",
+        "confidence": 0.862,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-may-gio",
+            "distance": 0.1912
+          },
+          {
+            "entry_id": "q-nan-ni",
+            "distance": 0.9096
+          },
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 0.951
+          }
+        ]
+      },
+      "q-an-du": {
+        "sign": "ăn đủ",
+        "entry_id": "q-an-du",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-an-du",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-an-vua",
+            "distance": 0.3392
+          }
+        ]
+      },
+      "q-an-vua": {
+        "sign": "ăn vừa",
+        "entry_id": "q-an-vua",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-an-vua",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-an-du",
+            "distance": 0.3392
+          }
+        ]
+      },
+      "q-xin-loi": {
+        "sign": "xin lỗi",
+        "entry_id": "q-xin-loi",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-xin-loi",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 1.1462
+          },
+          {
+            "entry_id": "q-vai-lay",
+            "distance": 1.1745
+          }
+        ]
+      },
+      "q-nan-ni": {
+        "sign": "năn nỉ",
+        "entry_id": "q-nan-ni",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-nan-ni",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 0.8057
+          },
+          {
+            "entry_id": "q-vai-lay",
+            "distance": 0.8864
+          }
+        ]
+      },
+      "q-kha-nang": {
+        "sign": "khả năng",
+        "entry_id": "q-kha-nang",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-nan-ni",
+            "distance": 0.7771
+          },
+          {
+            "entry_id": "q-ky-nang",
+            "distance": 0.8661
+          }
+        ]
+      },
+      "q-ky-nang": {
+        "sign": "kỹ năng",
+        "entry_id": "q-ky-nang",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-ky-nang",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 0.8703
+          },
+          {
+            "entry_id": "q-nan-ni",
+            "distance": 1.1447
+          }
+        ]
+      },
+      "q-vai-lay": {
+        "sign": "vái lạy",
+        "entry_id": "q-vai-lay",
+        "confidence": 1.0,
+        "source": "qipedc_template",
+        "match_method": "trajectory",
+        "top_3_dtw": [
+          {
+            "entry_id": "q-vai-lay",
+            "distance": 0.0001
+          },
+          {
+            "entry_id": "q-nan-ni",
+            "distance": 0.8864
+          },
+          {
+            "entry_id": "q-kha-nang",
+            "distance": 1.0091
+          }
+        ]
+      },
+      "_http_recognize_sequence_sentence_mode": {
+        "sign": "Khỏe",
+        "confidence": 0.84,
+        "confirmed": true,
+        "new_token": "Khỏe",
+        "sentence": "10 Khỏe"
+      }
+    },
+    "vocabulary_sstcn_sequence": {
+      "W02196": {
+        "sign": "Khỏe",
+        "entry_id": null,
+        "confidence": 0.835456,
+        "confirmed": true,
+        "new_token": "Khỏe",
+        "sentence": "Khỏe",
+        "top_k": [
+          {
+            "index": 58,
+            "term": "Khỏe",
+            "confidence": 0.835
+          },
+          {
+            "index": 44,
+            "term": "Hôm nay",
+            "confidence": 0.093
+          },
+          {
+            "index": 63,
+            "term": "Thế nào",
+            "confidence": 0.019
+          },
+          {
+            "index": 100,
+            "term": "Công an",
+            "confidence": 0.014
+          },
+          {
+            "index": 48,
+            "term": "Buổi chiều",
+            "confidence": 0.011
+          }
+        ]
+      },
+      "W03990": {
+        "sign": "Công an",
+        "entry_id": null,
+        "confidence": 0.989812,
+        "confirmed": true,
+        "new_token": "Công an",
+        "sentence": "Khỏe Công an",
+        "top_k": [
+          {
+            "index": 100,
+            "term": "Công an",
+            "confidence": 0.99
+          },
+          {
+            "index": 58,
+            "term": "Khỏe",
+            "confidence": 0.007
+          },
+          {
+            "index": 98,
+            "term": "Bác sĩ",
+            "confidence": 0.002
+          },
+          {
+            "index": 89,
+            "term": "Vợ",
+            "confidence": 0.001
+          },
+          {
+            "index": 60,
+            "term": "Bạn",
+            "confidence": 0.0
+          }
+        ]
+      },
+      "D0440": {
+        "sign": "NEUTRAL",
+        "entry_id": null,
+        "confidence": 0.0,
+        "confirmed": false,
+        "new_token": null,
+        "sentence": "Khỏe Công an",
+        "top_k": []
+      }
+    }
+  }
+}

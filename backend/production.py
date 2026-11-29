@@ -12,6 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from backend.app import app, recognizer
 from backend.vision.qipedc_live import index_path, indexed_entry_ids
 
+if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST"):
+    os.environ.setdefault("VSL_PRODUCTION", "1")
+
 _qipedc_indexed_count = None
 _self_ping_started = False
 

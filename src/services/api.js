@@ -3,10 +3,237 @@
  * Giao tiếp thời gian thực giữa Frontend React và Python FastAPI Backend
  */
 
-import { API_BASE_URL } from './apiBase';
+import { API_BASE_URL } from './apiBase.js';
 
 const CALIBRATION_STORAGE_KEY = 'vsl_live_calibration_profile';
+const SESSION_STORAGE_KEY = 'vsl_session_id';
+const SESSION_EPOCH_STORAGE_KEY = 'vsl_sentence_epoch';
+const SESSION_RELOAD_MARK_KEY = 'vsl_session_reloading_at';
+const SESSION_BROADCAST_CHANNEL = 'vsl_session_tab_channel';
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
+
 let workspaceProfileRequest;
+let inMemorySessionId = null;
+let tabInstanceId = null;
+let sessionBroadcastChannel = null;
+let unloadListenerAttached = false;
+
+function generateRandomHex(byteCount = 16) {
+  try {
+    if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(byteCount));
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fallback below if crypto is unavailable
+  }
+  let hex = '';
+  for (let i = 0; i < byteCount * 2; i += 1) {
+    hex += Math.floor(Math.random() * 16).toString(16);
+  }
+  return hex;
+}
+
+export function isValidClientSessionId(sid) {
+  return typeof sid === 'string' && SESSION_ID_RE.test(sid) && /[A-Za-z0-9]/.test(sid);
+}
+
+export function generateClientSessionId() {
+  return `sess_${generateRandomHex(16)}`;
+}
+
+function getTabInstanceId() {
+  if (!tabInstanceId) {
+    tabInstanceId = `tab_${generateRandomHex(8)}`;
+  }
+  return tabInstanceId;
+}
+
+let clientSentenceEpoch = 0;
+
+function readStoredSentenceEpoch(sid) {
+  if (!isValidClientSessionId(sid)) return 0;
+  const raw = safeSessionStorageGet(SESSION_EPOCH_STORAGE_KEY);
+  if (!raw || typeof raw !== 'string') return 0;
+  const sepIdx = raw.lastIndexOf(':');
+  if (sepIdx <= 0) return 0;
+  const storedSid = raw.slice(0, sepIdx);
+  const parsed = Number.parseInt(raw.slice(sepIdx + 1), 10);
+  if (storedSid !== sid || !Number.isInteger(parsed) || parsed < 0) {
+    return 0;
+  }
+  return parsed;
+}
+
+function writeStoredSentenceEpoch(sid, epoch) {
+  if (!isValidClientSessionId(sid)) return;
+  const safeEpoch = Number.isInteger(epoch) && epoch >= 0 ? epoch : 0;
+  safeSessionStorageSet(SESSION_EPOCH_STORAGE_KEY, `${sid}:${safeEpoch}`);
+}
+
+export function getClientSentenceEpoch() {
+  return clientSentenceEpoch;
+}
+
+export function bumpClientSentenceEpoch() {
+  const sid = isValidClientSessionId(inMemorySessionId) ? inMemorySessionId : getClientSessionId();
+  clientSentenceEpoch += 1;
+  writeStoredSentenceEpoch(sid, clientSentenceEpoch);
+  return clientSentenceEpoch;
+}
+
+function safeSessionStorageGet(key) {
+  try {
+    return globalThis.sessionStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionStorageSet(key, value) {
+  try {
+    globalThis.sessionStorage?.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeSessionStorageRemove(key) {
+  try {
+    globalThis.sessionStorage?.removeItem(key);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+export function markClientSessionReloading() {
+  safeSessionStorageSet(SESSION_RELOAD_MARK_KEY, String(Date.now()));
+}
+
+function attachSessionLifecycleHooks() {
+  if (unloadListenerAttached) return;
+  if (typeof globalThis.addEventListener === 'function') {
+    unloadListenerAttached = true;
+    const onUnload = () => markClientSessionReloading();
+    globalThis.addEventListener('beforeunload', onUnload);
+    globalThis.addEventListener('pagehide', onUnload);
+  }
+}
+
+function setupDuplicateTabChannel(currentSid) {
+  if (typeof globalThis.BroadcastChannel !== 'function') return;
+  try {
+    if (!sessionBroadcastChannel) {
+      sessionBroadcastChannel = new globalThis.BroadcastChannel(SESSION_BROADCAST_CHANNEL);
+      if (typeof sessionBroadcastChannel.unref === 'function') {
+        sessionBroadcastChannel.unref();
+      }
+      sessionBroadcastChannel.onmessage = (event) => {
+        const msg = event?.data;
+        if (!msg || typeof msg !== 'object') return;
+        const myTabId = getTabInstanceId();
+        if (msg.tabId === myTabId) return;
+        if (msg.type === 'CLAIM_SESSION' && msg.sessionId && msg.sessionId === inMemorySessionId) {
+          // Một tab mới vừa nhân bản sessionStorage của tab này -> thông báo xung đột để tab mới tự xoay Session ID
+          try {
+            sessionBroadcastChannel.postMessage({
+              type: 'SESSION_CONFLICT',
+              sessionId: inMemorySessionId,
+              ownerTabId: myTabId,
+              targetTabId: msg.tabId,
+            });
+          } catch {
+            // Ignore postMessage error
+          }
+        } else if (
+          msg.type === 'SESSION_CONFLICT' &&
+          msg.targetTabId === myTabId &&
+          msg.sessionId === inMemorySessionId
+        ) {
+          // Tab hiện tại là bản nhân bản từ tab đang mở -> tạo ngay Session ID mới độc lập (TC17)
+          const rotated = generateClientSessionId();
+          inMemorySessionId = rotated;
+          safeSessionStorageSet(SESSION_STORAGE_KEY, rotated);
+          clientSentenceEpoch = 0;
+          writeStoredSentenceEpoch(rotated, 0);
+        }
+      };
+    }
+    sessionBroadcastChannel.postMessage({
+      type: 'CLAIM_SESSION',
+      sessionId: currentSid,
+      tabId: getTabInstanceId(),
+    });
+  } catch {
+    // BroadcastChannel không khả dụng trong môi trường này
+  }
+}
+
+/**
+ * Lấy hoặc khởi tạo Session ID cho tab hiện tại:
+ * - Lưu trong sessionStorage ('vsl_session_id') với dự phòng trong RAM.
+ * - Giữ nguyên Session ID khi refresh cùng tab (qua dấu mốc beforeunload/pagehide hoặc navigation type 'reload').
+ * - Tạo Session ID mới khi phát hiện tab được mở/nhân bản từ tab cũ mà không phải reload.
+ */
+export function getClientSessionId({ forceNew = false } = {}) {
+  attachSessionLifecycleHooks();
+  if (!forceNew && isValidClientSessionId(inMemorySessionId)) {
+    return inMemorySessionId;
+  }
+
+  let storedSid = forceNew ? null : safeSessionStorageGet(SESSION_STORAGE_KEY);
+  const reloadMarkRaw = safeSessionStorageGet(SESSION_RELOAD_MARK_KEY);
+  safeSessionStorageRemove(SESSION_RELOAD_MARK_KEY);
+
+  let isReloadNavigation = false;
+  if (reloadMarkRaw) {
+    const elapsed = Date.now() - Number(reloadMarkRaw);
+    if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < 15000) {
+      isReloadNavigation = true;
+    }
+  }
+  if (!isReloadNavigation) {
+    try {
+      const navEntries = globalThis.performance?.getEntriesByType?.('navigation');
+      if (Array.isArray(navEntries) && navEntries[0]?.type === 'reload') {
+        isReloadNavigation = true;
+      }
+    } catch {
+      // Ignore performance API errors
+    }
+  }
+
+  // Nếu sessionStorage đã có sẵn ID từ tab cha truyền sang (Duplicate Tab kể cả khi window.opener === null,
+  // hoặc mở tab mới từ link) mà không phải reload cùng tab -> xoay ngay Session ID mới ĐỒNG BỘ trước mọi request (TC17).
+  const hasOpener = Boolean(typeof globalThis.window !== 'undefined' && globalThis.window?.opener);
+  if (storedSid && (hasOpener || !isReloadNavigation)) {
+    storedSid = null;
+  }
+
+  const reusedStoredSid = isValidClientSessionId(storedSid);
+  const resolvedSid = reusedStoredSid ? storedSid : generateClientSessionId();
+  inMemorySessionId = resolvedSid;
+  safeSessionStorageSet(SESSION_STORAGE_KEY, resolvedSid);
+  if (reusedStoredSid) {
+    clientSentenceEpoch = readStoredSentenceEpoch(resolvedSid);
+  } else {
+    clientSentenceEpoch = 0;
+  }
+  writeStoredSentenceEpoch(resolvedSid, clientSentenceEpoch);
+  setupDuplicateTabChannel(resolvedSid);
+  return resolvedSid;
+}
+
+export function resetClientSessionForTesting() {
+  inMemorySessionId = null;
+  tabInstanceId = null;
+  clientSentenceEpoch = 0;
+  if (sessionBroadcastChannel) {
+    try { sessionBroadcastChannel.close(); } catch { /* ignore */ }
+    sessionBroadcastChannel = null;
+  }
+}
 
 async function calibrationProfile(create = false) {
   let existing;
@@ -160,7 +387,12 @@ export function fetchMotion(id) {
 
 export async function sendSequenceForRecognition(sequence, threshold = 0.65, mode = 'words', debugMeta = null, options = null) {
   try {
-    const payload = { sequence, threshold, mode };
+    const payload = {
+      sequence,
+      threshold,
+      mode,
+      sentence_epoch: Number.isInteger(options?.sentence_epoch) ? options.sentence_epoch : getClientSentenceEpoch(),
+    };
     if (debugMeta) {
       payload.debug_meta = debugMeta;
     }
@@ -190,7 +422,10 @@ export async function sendSequenceForRecognition(sequence, threshold = 0.65, mod
     }
     const res = await fetch(`${API_BASE_URL}/api/recognize_sequence`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-ID': getClientSessionId(),
+      },
       body: JSON.stringify(payload)
     });
     if (!res.ok) throw new Error('Sequence recognition failed');
@@ -239,7 +474,10 @@ export async function saveCalibrationSample({ label, entry_id = null, sequence, 
   try {
     const res = await fetch(`${API_BASE_URL}/api/calibration/save_sample`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-ID': getClientSessionId(),
+      },
       body: JSON.stringify({ label, entry_id, sequence, timestamps, aspect_ratio, calibration_profile: await calibrationProfile(true) })
     });
     if (!res.ok) {
@@ -258,7 +496,10 @@ export async function fetchCalibrationSummary() {
     const profile = await calibrationProfile();
     if (!profile) return { success: true, total_samples: 0, labels: [] };
     const res = await fetch(`${API_BASE_URL}/api/calibration/summary`, {
-      headers: { 'X-VSL-Calibration-Profile': profile },
+      headers: {
+        'X-VSL-Calibration-Profile': profile,
+        'X-Session-ID': getClientSessionId(),
+      },
     });
     if (!res.ok) throw new Error('Cannot load calibration summary');
     return await res.json();
@@ -276,8 +517,10 @@ export async function sendLandmarksForRecognition(
   metadata = null
 ) {
   try {
+    const effectiveSessionId = metadata?.session_id || getClientSessionId();
     const headers = {
       'Content-Type': 'application/json',
+      'X-Session-ID': effectiveSessionId,
       ...(mode ? { 'X-Conversion-Mode': mode } : {})
     };
     const resolvedTimestamp =
@@ -292,10 +535,13 @@ export async function sendLandmarksForRecognition(
       multi_hands,
       handedness,
       mode,
+      ...(metadata?.sentence_epoch !== undefined && metadata?.sentence_epoch !== null
+        ? { sentence_epoch: Number(metadata.sentence_epoch) }
+        : (!metadata?.session_id ? { sentence_epoch: getClientSentenceEpoch() } : {})),
       ...(metadata?.camera_frames?.length ? {
         camera_frames: metadata.camera_frames,
         camera_session_id: metadata.camera_session_id,
-      } : {}),
+      } : (metadata?.camera_session_id ? { camera_session_id: metadata.camera_session_id } : {})),
       ...(resolvedTimestamp !== null && Number.isFinite(resolvedTimestamp) ? { timestamp: resolvedTimestamp } : {}),
       ...(metadata?.expected_sign ? { expected_sign: metadata.expected_sign } : {}),
       ...(metadata?.session_id ? { session_id: metadata.session_id } : {}),
@@ -347,7 +593,10 @@ export async function setPilotLogging(enabled, filepath_or_session_id = null, ma
     }
     const res = await fetch(`${API_BASE_URL}/api/pilot/control`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-ID': session_id || getClientSessionId(),
+      },
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
@@ -541,9 +790,24 @@ export async function convertTextToVSL(text) {
 }
 
 export async function clearCurrentSentence() {
+  const sid = getClientSessionId();
+  const nextEpoch = bumpClientSentenceEpoch();
   try {
-    const res = await fetch(`${API_BASE_URL}/api/clear_sentence`, { method: 'POST' });
-    return await res.json();
+    const res = await fetch(`${API_BASE_URL}/api/clear_sentence`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-ID': sid,
+      },
+      body: JSON.stringify({ sentence_epoch: nextEpoch }),
+    });
+    const parsed = await res.json();
+    const srvEpoch = parsed?.data?.sentence_epoch;
+    if (Number.isInteger(srvEpoch) && srvEpoch > clientSentenceEpoch) {
+      clientSentenceEpoch = srvEpoch;
+      writeStoredSentenceEpoch(sid, clientSentenceEpoch);
+    }
+    return parsed;
   } catch (err) {
     return { success: true };
   }

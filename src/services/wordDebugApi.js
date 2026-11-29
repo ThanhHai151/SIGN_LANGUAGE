@@ -3,7 +3,8 @@
  * Hoàn toàn tách khỏi luồng nhận diện: không import/đổi gì trong api.js.
  */
 
-import { API_BASE_URL } from './apiBase';
+import { API_BASE_URL } from './apiBase.js';
+import { getClientSessionId } from './api.js';
 
 /** Word Debug chỉ bật khi mở web với ?wordDebug=1 hoặc build với VITE_WORD_DEBUG=true. */
 export function isWordDebugEnabled() {
@@ -24,8 +25,15 @@ export function isWordDebugActive() {
   return wordDebugActive;
 }
 
-async function request(path, options) {
-  const res = await fetch(`${API_BASE_URL}${path}`, options);
+async function request(path, options = {}) {
+  const mergedHeaders = {
+    'X-Session-ID': getClientSessionId(),
+    ...(options?.headers || {}),
+  };
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: mergedHeaders,
+  });
   let body = null;
   try {
     body = await res.json();
@@ -77,7 +85,10 @@ export function logWordDebugEvent(eventType, payload = {}) {
   if (!wordDebugActive) return;
   fetch(`${API_BASE_URL}/api/debug/word/event`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Session-ID': getClientSessionId(),
+    },
     body: JSON.stringify({
       event_type: eventType,
       ...payload
