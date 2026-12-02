@@ -10,6 +10,42 @@ Từ thư mục gốc repo, chạy `./start.sh` để khởi động frontend v�
 
 [Triển khai nhánh main trên Render Free](https://render.com/deploy?repo=https://github.com/ThanhHai151/SIGN_LANGUAGE/tree/main) · [Hướng dẫn triển khai và huấn luyện trên cloud](docs/CLOUD_DEPLOYMENT.md)
 
+## 📥 Tải xuống & Truy cập (Dành cho người sử dụng)
+
+- **Trang tải chính thức (Download Center):** <https://thanhhang2503.github.io/vsl-connect-ai-download/> *(khuyên dùng — tổng hợp nút tải theo hệ điều hành, hướng dẫn cài đặt, lệnh tải nhanh và mã QR)*
+- **Sử dụng trực tiếp trên trình duyệt (Web — Render Free):** <https://vsl-connect-ai.onrender.com/>
+- **Trang phát hành đầy đủ (GitHub Release `download-center-v1.0.0`):** <https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/tag/download-center-v1.0.0>
+
+| Nền tảng | Định dạng / Tệp | Dung lượng | Link tải trực tiếp | Ghi chú |
+|---|---|---:|---|---|
+| **Web Online** | Trình duyệt (Chrome / Edge) | — | [Mở ứng dụng Web](https://vsl-connect-ai.onrender.com/) | Chạy trên Render Free (có thể khởi động chậm khi máy chủ ngủ) |
+| **Windows x64** | `VSL_Connect_AI_Portable_win64.zip` | `437.82 MiB` | [Tải bản Portable ZIP](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/VSL_Connect_AI_Portable_win64.zip) | Giải nén và chạy `VSL_Connect_AI.exe` (chưa ký số Authenticode; chọn *More info → Run anyway* nếu SmartScreen cảnh báo) |
+| **Linux x86-64** | `VSL_Connect_AI_Linux_x86_64.AppImage` | `219.84 MiB` | [Tải AppImage](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/VSL_Connect_AI_Linux_x86_64.AppImage) | `chmod +x` rồi chạy trực tiếp (`--appimage-extract-and-run` nếu thiếu `libfuse2`, yêu cầu `glibc >= 2.28`) |
+| **Linux x86-64 (Dự phòng)** | `VSL_Connect_AI_Linux_x86_64.tar.gz` | `226.22 MiB` | [Tải TAR.GZ](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/VSL_Connect_AI_Linux_x86_64.tar.gz) | Giải nén rồi chạy `./VSL_Connect_AI.AppDir/AppRun` (không cần FUSE) |
+| **Android (`arm64-v8a`)** | `VSL_Connect_AI.apk` *(Bản thử nghiệm)* | `299.38 MiB` | [Tải APK Beta](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/VSL_Connect_AI.apk) | Android 8.0+ (`arm64-v8a`), ký debug key; chưa bảo đảm thiết bị Android 15+ bật chế độ `16 KB page size` |
+
+> **Lưu ý:** Toàn bộ các bản đóng gói ngoại tuyến giữ mô hình & từ điển chạy offline, riêng video QIPEDC chưa cache sẵn và nhận dạng giọng nói cần kết nối Internet. Phiên bản macOS Apple Silicon (ARM64) hiện đang tạm hoãn.
+
+## 🛠️ Tài nguyên & Liên kết tải (Dành cho nhà phát triển — Dev)
+
+- **Kho mã nguồn chính (GitHub):** <https://github.com/ThanhHai151/SIGN_LANGUAGE>
+  - **Tải mã nguồn dạng ZIP (nhánh `main`):** <https://github.com/ThanhHai151/SIGN_LANGUAGE/archive/refs/heads/main.zip>
+  - **Clone bằng Git:**
+    ```bash
+    git clone https://github.com/ThanhHai151/SIGN_LANGUAGE.git
+    cd SIGN_LANGUAGE
+    ```
+- **Bộ dữ liệu SSTCN 102 lớp (GitHub Release):** [sstcn-dataset-v1](https://github.com/ThanhHai151/SIGN_LANGUAGE/releases/tag/sstcn-dataset-v1)
+- **Kho mã nguồn Download Center & Quản lý phát hành:** <https://github.com/ThanhHang2503/vsl-connect-ai-download>
+- **Tệp kiểm chứng & tài liệu đi kèm Release `download-center-v1.0.0`:**
+  - Bảng mã kiểm tra toàn vẹn: [SHA256SUMS.txt](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/SHA256SUMS.txt)
+  - Giấy phép thư viện bên thứ ba: [THIRD_PARTY_LICENSES.txt](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/THIRD_PARTY_LICENSES.txt)
+  - Hướng dẫn cài đặt tiếng Việt: [INSTALL_GUIDE_VI.md](https://github.com/ThanhHang2503/vsl-connect-ai-download/releases/download/download-center-v1.0.0/INSTALL_GUIDE_VI.md)
+- **Báo cáo cuối kỳ (PDF & Slide):** thư mục [bao_cao_cuoi_ki/](bao_cao_cuoi_ki/) (`Seminar_baocao (2).pdf` và `VSL_Connect_AI_Seminar_v2.pptx.pptx`)
+- **Tài liệu kỹ thuật & đóng gói:** [docs/sstcn/README.md](docs/sstcn/README.md) · [docs/CLOUD_DEPLOYMENT.md](docs/CLOUD_DEPLOYMENT.md) · [Thư mục docs/](docs/) *(bao gồm hồ sơ `SESSION_ID`, `WINDOWS_PORTABLE`, `ANDROID_APK`, `LINUX_PORTABLE`, `DOWNLOAD_CENTER`)*
+
+*(Xem chi tiết cấu hình môi trường phát triển ở mục [Hướng dẫn cài đặt SIGN_LANGUAGE](#-hướng-dẫn-cài-đặt-sign_language) bên dưới.)*
+
 ## Chạy bản build trên máy cá nhân
 
 ```bash
